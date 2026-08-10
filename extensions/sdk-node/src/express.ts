@@ -10,23 +10,27 @@ export function createExpressMiddleware(client: DaemonClient, sessionId: string,
         const start = Date.now();
         res.on("finish", () => {
           client.emit({
-            eventId: span.span_id,
-            sessionId: sessionId,
-            projectId: projectId,
+            event_id: span.span_id,
+            session_id: sessionId,
+            project_id: projectId,
             sequence: 0,
-            source: "sdk",
+            source: { kind: "sdk" },
             kind: "http.server.request",
             severity: res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warning" : "info",
-            utcTimestamp: new Date().toISOString(),
-            monotonicNs: Date.now() * 1_000_000,
-            durationNs: (Date.now() - start) * 1_000_000,
-            traceId: span.trace_id,
-            spanId: span.span_id,
-            parentSpanId: span.parent_span_id,
-            spanKind: "server",
+            utc_timestamp: new Date().toISOString(),
+            monotonic_ns: Date.now() * 1_000_000,
+            duration_ns: (Date.now() - start) * 1_000_000,
+            trace_id: span.trace_id,
+            span_id: span.span_id,
+            parent_span_id: span.parent_span_id,
+            span_kind: "server",
+            correlation_ids: [],
+            payload_version: 1,
             payload: { method: req.method, path: req.path, status: res.statusCode },
             classification: "public",
-          }).catch(() => {});
+            envelope_version: 2,
+            schema_version: 1,
+          }).catch((error) => console.warn("runlens express event persistence failed", error));
         });
         next();
       });

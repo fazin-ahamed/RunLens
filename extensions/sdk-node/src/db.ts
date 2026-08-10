@@ -2,35 +2,39 @@ import type { DaemonClient } from "./_client.js";
 import { currentSpan, generateId } from "./context.js";
 import type { EventV2 } from "./types.js";
 
-function makeDbEvent(
+async function makeDbEvent(
   client: DaemonClient,
   sessionId: string,
   projectId: string,
   sql: string,
   durationNs: number,
   kind: "query" | "execute",
-): void {
+): Promise<void> {
   const span = currentSpan();
   const normalized = sql.replace(/'[^']*'/g, "?").replace(/\b\d+\b/g, "?").replace(/\?+/g, "?").replace(/\s+/g, " ").trim();
   const ev: EventV2 = {
-    eventId: generateId(),
-    sessionId,
-    projectId,
+    event_id: generateId(),
+    session_id: sessionId,
+    project_id: projectId,
     sequence: 0,
-    source: "sdk",
+    source: { kind: "sdk" },
     kind: "db.query",
     severity: "info",
-    utcTimestamp: new Date().toISOString(),
-    monotonicNs: Date.now() * 1_000_000,
-    durationNs,
-    traceId: span?.trace_id,
-    spanId: span?.span_id,
-    parentSpanId: span?.parent_span_id,
-    spanKind: "client",
+    utc_timestamp: new Date().toISOString(),
+    monotonic_ns: Date.now() * 1_000_000,
+    duration_ns: durationNs,
+    trace_id: span?.trace_id,
+    span_id: span?.span_id,
+    parent_span_id: span?.parent_span_id,
+    span_kind: "client",
+    correlation_ids: [],
+    payload_version: 1,
     payload: { sql, sql_normalized: normalized, kind },
     classification: "public",
+    envelope_version: 2,
+    schema_version: 1,
   };
-  client.emit(ev).catch(() => {});
+  await client.emit(ev);
 }
 
 export function wrapPg(
@@ -47,7 +51,8 @@ export function wrapPg(
       return await origQuery(text, params, callback);
     } finally {
       const dur = Number(process.hrtime.bigint() - start);
-      makeDbEvent(dc, sessionId, projectId, text, dur, "query");
+      try { await makeDbEvent(dc, sessionId, projectId, text, dur, "query"); }
+      catch (error) { console.warn("RunLens failed to persist database event", error); }
     }
   };
   return client;
@@ -67,7 +72,8 @@ export function wrapMysql2(
       return await origExecute(sql, params, callback);
     } finally {
       const dur = Number(process.hrtime.bigint() - start);
-      makeDbEvent(dc, sessionId, projectId, sql, dur, "execute");
+      try { await makeDbEvent(dc, sessionId, projectId, sql, dur, "execute"); }
+      catch (error) { console.warn("RunLens failed to persist database event", error); }
     }
   };
   return pool;

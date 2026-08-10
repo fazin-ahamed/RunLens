@@ -20,6 +20,35 @@ describe("db adapters", () => {
     assert.ok(called);
   });
 
+  it("emits EventV2 wire fields", async () => {
+    const emit = mock.fn((_: any) => Promise.resolve());
+    const client = { query: mock.fn(() => Promise.resolve()), emit };
+    const wrapped = wrapPg(client, "sid", "pid", { daemonClient: client as any });
+
+    await wrapped.query("SELECT 1");
+
+    const event = emit.mock.calls[0].arguments[0];
+    assert.strictEqual(event.event_id.length > 0, true);
+    assert.strictEqual(event.session_id, "sid");
+    assert.strictEqual(event.project_id, "pid");
+    assert.deepStrictEqual(event.source, { kind: "sdk" });
+    assert.deepStrictEqual(event.correlation_ids, []);
+    assert.strictEqual(event.payload_version, 1);
+    assert.strictEqual(event.envelope_version, 2);
+    assert.strictEqual(event.schema_version, 1);
+    assert.strictEqual("eventId" in event, false);
+  });
+
+  it("does not change query result when telemetry persistence fails", async () => {
+    const client = {
+      query: mock.fn(() => Promise.resolve("query result")),
+      emit: mock.fn(() => Promise.reject(new Error("daemon rejected event"))),
+    };
+    const wrapped = wrapPg(client, "sid", "pid", { daemonClient: client as any });
+
+    assert.strictEqual(await wrapped.query("SELECT 1"), "query result");
+  });
+
   it("wrapMysql2 returns wrapped pool with execute method", () => {
     const pool = { execute: mock.fn() };
     const wrapped = wrapMysql2(pool, "sid", "pid", { daemonClient: mockClient as any });

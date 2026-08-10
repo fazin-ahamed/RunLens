@@ -17,23 +17,27 @@ export function wrapNextApiHandler(client: DaemonClient, sessionId: string, proj
       });
     } finally {
       client.emit({
-        eventId: spanId,
-        sessionId: sessionId,
-        projectId: projectId,
+        event_id: spanId,
+        session_id: sessionId,
+        project_id: projectId,
         sequence: 0,
-        source: "sdk",
+        source: { kind: "sdk" },
         kind: "next.api",
         severity: (res.statusCode || 200) >= 500 ? "error" : (res.statusCode || 200) >= 400 ? "warning" : "info",
-        utcTimestamp: new Date().toISOString(),
-        monotonicNs: Date.now() * 1_000_000,
-        durationNs: (Date.now() - start) * 1_000_000,
-        traceId: span?.trace_id,
-        spanId: span?.span_id,
-        parentSpanId: span?.parent_span_id,
-        spanKind: "server",
+        utc_timestamp: new Date().toISOString(),
+        monotonic_ns: Date.now() * 1_000_000,
+        duration_ns: (Date.now() - start) * 1_000_000,
+        trace_id: span?.trace_id,
+        span_id: span?.span_id,
+        parent_span_id: span?.parent_span_id,
+        span_kind: "server",
+        correlation_ids: [],
+        payload_version: 1,
         payload: { url: req.url, method: req.method, status: res.statusCode },
         classification: "public",
-      }).catch(() => {});
+        envelope_version: 2,
+        schema_version: 1,
+      }).catch((error) => console.warn("runlens nextjs event persistence failed", error));
     }
   };
 }
