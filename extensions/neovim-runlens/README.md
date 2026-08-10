@@ -34,8 +34,7 @@ set rtp+=path/to/extensions/neovim-runlens
 |---------|-------------|
 | `:RunLensList` | List sessions via `vim.ui.select` |
 | `:RunLensRecord` | Toggle recording on/off |
-| `:RunLensSessions` | Session picker showing critical path |
-| `:RunLensGraph [trace_id]` | Show critical path for a session |
+| `:RunLensGraph` | Pick session and show critical path |
 | `:RunLensStatus` | Show daemon connection status |
 
 ## Architecture

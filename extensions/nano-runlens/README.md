@@ -23,23 +23,23 @@ runlens daemon
 Edit files with Nano in **another terminal**. Use the shell functions to control recording:
 
 ```sh
-rl start "fixing bug #42"
+rl-start "fixing bug #42"
 # ... edit with nano, reproduce the bug ...
-rl stop
-rl list
-rl critical $(rl list --latest-id)
+rl-stop
+rl-list
+rl-last
 ```
 
 ## Available commands
 
 | Function | Description |
 |----------|-------------|
-| `rl status` | Check daemon status |
-| `rl start <label>` | Start recording with label |
-| `rl stop` | Stop recording |
-| `rl list [--limit N]` | List sessions |
-| `rl critical <session-id>` | Show critical path |
-| `rl last` | Show critical path for latest session |
+| `rl-status` | Check daemon status |
+| `rl-start <label>` | Start recording with label |
+| `rl-stop` | Stop recording |
+| `rl-list [N]` | List sessions |
+| `rl-critical <session-id>` | Show critical path |
+| `rl-last` | Show critical path for latest session |
 
 ## AI integration
 

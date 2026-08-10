@@ -40,13 +40,12 @@ Alternatively, create a `.windsurfrules` file in your project root that includes
 
 | Tool                | Description                           |
 |---------------------|---------------------------------------|
-| `runlens_list`      | List recorded sessions                |
-| `runlens_record`    | Start/stop a recording                |
-| `runlens_show`      | View session details                  |
-| `runlens_query`     | Query session data with RQL           |
-| `runlens_compare`   | Compare two sessions                  |
-| `runlens_graph`     | Render a dependency/flow graph        |
-| `runlens_verify`    | Check session integrity               |
+| `runlens.list_sessions`    | List recorded sessions         |
+| `runlens.get_session`      | View session details           |
+| `runlens.find_errors`      | Find error-shaped events       |
+| `runlens.compare_sessions` | Compare two sessions           |
+| `runlens.redactions`       | List redaction findings        |
+| `runlens.verify_session`   | Check session integrity        |
 
 ## Daemon for live recording
 

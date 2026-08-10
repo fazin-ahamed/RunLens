@@ -28,13 +28,12 @@ Add `runlens` as an MCP tool so Cursor's AI can query recorded sessions, generat
 
 | Tool                       | What it does                             |
 |----------------------------|------------------------------------------|
-| `runlens_list`             | List recorded sessions                   |
-| `runlens_record`           | Start/stop a recording                   |
-| `runlens_show`             | Show session details                     |
-| `runlens_query`            | Run an RQL query against recorded data   |
-| `runlens_compare`          | Diff two sessions                        |
-| `runlens_graph`            | Generate a dependency/flow graph         |
-| `runlens_verify`           | Validate session integrity               |
+| `runlens.list_sessions`    | List recorded sessions                   |
+| `runlens.get_session`      | Show session details                     |
+| `runlens.find_errors`      | Find error-shaped events                 |
+| `runlens.compare_sessions` | Compare two sessions                     |
+| `runlens.redactions`       | List redaction findings                  |
+| `runlens.verify_session`   | Validate session integrity               |
 
 ## B) VS Code extension
 
