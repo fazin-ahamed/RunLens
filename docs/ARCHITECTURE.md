@@ -1,7 +1,7 @@
 # architecture
 
-runlens is 13 rust crates in one cargo workspace (`[workspace] members` in
-the root `Cargo.toml`). the dependency graph is one-way. `runlens-core`
+runlens has 13 explicit rust workspace members. the dependency graph is
+one-way. `runlens-core`
 depends on nothing in the workspace. every other crate depends (directly or
 transitively) on core.
 
@@ -9,9 +9,8 @@ workspace members are:
 
 ```
 runlens-cli          -> core, storage, integrity, recorder, bundle, graph,
-                        query + the aux crates below (db, regression, bisect,
-                        workspace, proxy, doctor, provenance, ci, minimize,
-                        diagnosis)
+                         query + the aux crates below (db, bisect, proxy,
+                         doctor, provenance, ci, minimize)
 runlens-daemon       -> core, storage, graph, query
 runlens-mcp          -> core, storage, bundle
 runlens-recorder     -> core, storage
@@ -26,12 +25,12 @@ runlens-analysis     -> core
 runlens-core         -> (nothing)
 ```
 
-several crates used by the cli (`runlens-db`, `runlens-regression`,
-`runlens-bisect`, `runlens-workspace`, `runlens-proxy`, `runlens-doctor`,
-`runlens-provenance`, `runlens-ci`, `runlens-minimize`,
-`runlens-diagnosis`) are path dependencies rather than workspace members.
-they compile under the same workspace but are not part of `cargo build
---workspace`. treat them as internal helpers with a cli-facing contract.
+several crates used by the cli (`runlens-db`, `runlens-bisect`,
+`runlens-proxy`, `runlens-doctor`, `runlens-provenance`, `runlens-ci`,
+`runlens-minimize`) are path dependencies rather than explicit workspace
+members. cargo still pulls them into the workspace because `runlens-cli`
+depends on them, so `cargo build --workspace` does cover them. treat them
+as internal helpers with a cli-facing contract.
 
 ## runlens-core
 
@@ -52,17 +51,18 @@ no deps on other runlens crates. contains:
 one sqlite db in WAL mode. schema is versioned with migrations.
 
 - `Repository::open` opens or creates a db, runs migrations.
-- migrations live in `src/migrations/0001_initial.sql` (just one for now).
+- migrations currently consist of one schema file.
 - foreign keys on. integrity-affecting writes are transactional.
-- tables: projects, sessions, events, artifacts, event_artifacts, file_states, markers, redaction_findings, imports, comparisons, test_investigations, integrations, bundles.
-- `DiskArtifacts`: on-disk blob store with 2-level fan-out and atomic tmp+rename.
+- tables: `project`, `session`, `event`, and `redaction`.
+- event payloads and redaction findings live in SQLite; no blob store is part of
+  the current schema.
 
 ## runlens-recorder
 
 the busy one. orchestrates a recording session.
 
 - `dispatch`: single-writer channel. assigns sequence + ULID + clock + seal. mutex keeps the hash chain deterministic. honours a max-event cap.
-- `redaction`: wires core::privacy into per-event payload walks. `runlens-confidential` payload classification.
+- `redaction`: wires core::privacy into per-event payload walks before sealing.
 - `pseudotty`: cross-platform pseudo terminal via portable-pty.
 - `file_watcher`: notify-based recursive watcher with persistent debounce state; a thread drains its own dispatcher.
 - `git`: shells out to git for HEAD, branch, dirty state and lockfile hashes.
@@ -86,13 +86,13 @@ classification and drops the value when it is not safe to store.
 handles .runlens export and import.
 
 - `manifest`: BundleManifest, version compat checking.
-- `export`: verifies chain before writing. writes TOML manifest + JSON events + artifacts as tar.gz.
+- `export`: verifies chain before writing. writes a TOML manifest, invariant JSON,
+  and one JSON file per event in a gzip tar archive.
 - `import`: path traversal guard + manifest version check + chain re-verify.
 
 ## runlens-rolling
 
-retention policy over stored events and artifacts. deletes old
-session-related rows and blob files under a size/age budget.
+retention policy over stored sessions and events under a size/age budget.
 
 ## runlens-analysis
 
@@ -128,7 +128,8 @@ redactions, verify_session. all read-only.
 clap subcommands. each is `pub async fn` that takes WorkspacePaths and returns
 Result. single multi-threaded runtime built in main. subcommands include
 `record`, `list`, `show`, `verify`, `redactions`, `export`, `import`,
-`compare`, `mcp`, `daemon` and the aux crates' commands.
+`compare`, `mcp`, `daemon` and the aux crates' commands. `daemon` starts the
+separately packaged `runlens-daemon` binary or reports its loopback ports.
 
 ## rust toolchain
 
@@ -137,16 +138,7 @@ rust-version = 1.78, edition 2021. the mcp / zed surface also builds on the
 
 ## perf overview
 
-approximate, measured on one dev host (see PERFORMANCE.md for hardware and
-caveats). treat as order-of-magnitude, not a benchmark guarantee.
-
-| layer | rough cost |
-|-------|-----------|
-| core hashes | ~1µs per small event (blake3) |
-| sqlite write | ~1.5ms per event on nvme |
-| redaction | bound by regex scan of payload strings |
-| file watcher | <5ms p99 from event to emit |
-| pseudo terminal capture | 4KB chunks, drain control |
-
-sustained ~2000 events/sec on commodity hardware in `--release`. more in
-PERFORMANCE.md.
+The current tree has no reproducible benchmark baseline. The hot path is
+single-writer event dispatch: payload redaction, chain sealing, and SQLite
+persistence. See PERFORMANCE.md for the limits and claims that still need
+measured baselines.

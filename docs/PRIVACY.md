@@ -45,8 +45,9 @@ on it to protect credentials you must never leak.
 
 ## env fingerprint
 
-we take a caller-supplied env map. we do not call `std::env::vars()`
-ourselves. then we walk the map through an allow-list:
+when env capture is enabled, the CLI enumerates the process environment and
+passes the result to the recorder. library callers still provide the map.
+the recorder walks it through an allow-list:
 
 - PATH, OS, OSTYPE, MSYSTEM, PROCESSOR_ARCHITECTURE
 - HOME, HOMEDRIVE, USERPROFILE, TMPDIR, TMP, TEMP
@@ -78,9 +79,8 @@ diverged in event-kind X", not "session B crashed because of A".
 `runlens redactions <session_id>` lists the findings recorded for a session.
 persistence is best-effort and best used as a debugging aid; redaction itself
 runs before sealing, so a finding record being missing does not mean the raw
-value leaked. findings are
-tagged with `reviewed` in schema. interactive review command coming
-later.
+value leaked. the current schema does not persist a reviewed status, and no
+interactive review command exists yet.
 
 ## threat model
 

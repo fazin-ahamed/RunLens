@@ -41,7 +41,8 @@ about so you dont discover it the hard way.
 
 ## env fingerprint
 
-- we dont enumerate process env by default. caller passes it in.
+- the CLI enumerates process env when env capture is enabled; library callers
+  pass the map in.
 - preview-then-hash is a heuristic. long values with special chars
   are hash-only.
 
@@ -70,9 +71,8 @@ about so you dont discover it the hard way.
 
 ## MCP
 
-- stdio transport is scaffold-grade. it responds to initialize and
-  tools/list but tools/call defers to HTTP. reason: we didnt want a
-  half-baked stdio handler dropping errors.
+- stdio transport handles initialize, tools/list, and tools/call locally. tool
+  errors are returned in the MCP result with `isError: true`.
 - HTTP transport binds to 127.0.0.1 only. LAN binding intentionally
   not provided. use SSH tunnel if you need it.
 
@@ -89,6 +89,29 @@ about so you dont discover it the hard way.
   develop on. we test manually.
 - VS Code extension is compiled-only, not packaged.
 - Godot plugin is a source scaffold, not editor-verified.
+
+## subcommands that are reserved, not implemented
+
+these parse, show up in `runlens --help`, and then exit non-zero with
+`not implemented yet`. they are a reserved cli surface, nothing more:
+
+- `runlens dap` - no debug adapter client exists in the tree.
+- `runlens matrix` - no matrix runner.
+- `runlens hypothesis` - no hypothesis store.
+- `runlens replay` - no capture or divergence engine.
+- `runlens diagnose` - no diagnosis engine.
+- `runlens regression` - no baseline store or comparison.
+- `runlens checkpoint` - no content-addressed snapshot store, and no
+  `checkpoints` table in the schema.
+
+up to v0.1.0 these printed plausible results instead. `diagnose` reported
+`No anomaly detected` at confidence `1.00` for every session, `replay analyse`
+reported `No divergences detected` for every capture, and `checkpoint restore`
+printed `Restored checkpoint ... to ...` without writing a file. a debugging
+tool that fabricates a clean verdict is worse than one that refuses, so they
+now fail loudly. the stub crates behind them (`runlens-diagnosis`,
+`runlens-regression`, `runlens-workspace`) were removed rather than left in
+the tree looking implemented.
 
 ## what we wont change (ever)
 

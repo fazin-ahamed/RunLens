@@ -10,5 +10,5 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/sample-app"
-cargo test --quiet --color never
+cargo test --quiet --color never --test tests_pass
 echo "GOOD: $(date -u +%Y-%m-%dT%H:%M:%SZ)"

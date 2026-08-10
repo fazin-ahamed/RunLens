@@ -29,6 +29,7 @@ honest status of the bigger surfaces. v0.1.0, so expect rough edges.
 | mcp (stdio + loopback http) | working, read-only |
 | git bisect | working against a real worktree |
 | editor extensions | mostly scaffolds, one file each |
+| dap, matrix, hypothesis, replay, diagnose, regression, checkpoint | reserved cli surface, exits non-zero (see [docs/LIMITATIONS](docs/LIMITATIONS.md)) |
 
 ## how it works
 
@@ -36,7 +37,7 @@ honest status of the bigger surfaces. v0.1.0, so expect rough edges.
 
 ## install
 
-prebuilt binaries for windows, linux and macos are attached to each [github release](https://github.com/fazin-ahamed/runlens/releases). download the tarball for your platform, unpack it, and put `runlens` on your `PATH`.
+prebuilt `runlens` and `runlens-daemon` binaries for windows, linux and macos are attached to each [github release](https://github.com/fazin-ahamed/runlens/releases). download the tarball for your platform, unpack it, and put both binaries on your `PATH`.
 
 to build from source you need a rust toolchain with the `wasm32-wasip2` target. the mcp server and the zed extension both build on it.
 
@@ -69,8 +70,7 @@ runlens redactions          # what got caught and masked
 ## compare two sessions
 
 ```bash
-runlens show <first_session>
-runlens show <second_session>
+runlens compare <first_session> <second_session>
 ```
 
 or pull a session out as a portable file:
@@ -143,7 +143,7 @@ the `extensions/` folder holds the scaffolds. most are one file each, a starting
 
 - [architecture](docs/ARCHITECTURE.md), how the crates fit together
 - [privacy](docs/PRIVACY.md), what gets captured and what does not
-- [performance](docs/PERFORMANCE.md), the overhead numbers
+- [performance](docs/PERFORMANCE.md), current performance limits and measurement gaps
 - [threat model](docs/THREAT-MODEL.md), security analysis
 - [limitations](docs/LIMITATIONS.md), known gaps
 
@@ -152,7 +152,7 @@ the `extensions/` folder holds the scaffolds. most are one file each, a starting
 ```
 crates/
   runlens-core       domain types, chain, canonical bytes
-  runlens-storage    sqlite plus blobs
+  runlens-storage    sqlite repository
   runlens-recorder   pseudo terminal, file watcher, git, env, session
   runlens-bundle     the .runlens archive format
   runlens-privacy    redaction pipeline

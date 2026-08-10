@@ -20,13 +20,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin: runlens
           - os: macos-latest
             target: aarch64-apple-darwin
-            bin: runlens
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin: runlens.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,15 +32,21 @@ jobs:
           toolchain: stable
           target: ${{ matrix.target }}
       - name: Build release binary
-        run: cargo build --release -p runlens-cli --target ${{ matrix.target }}
+        run: cargo build --release -p runlens-cli -p runlens-daemon --target ${{ matrix.target }}
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           STAGE="runlens-$VERSION-${{ matrix.target }}"
-          mkdir -p "$STAGE"
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$STAGE/"
+            mkdir -p "$STAGE"
+            if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+             cp "target/${{ matrix.target }}/release/runlens.exe" "$STAGE/"
+             cp "target/${{ matrix.target }}/release/runlens-daemon.exe" "$STAGE/"
+           else
+             cp "target/${{ matrix.target }}/release/runlens" "$STAGE/"
+             cp "target/${{ matrix.target }}/release/runlens-daemon" "$STAGE/"
+           fi
           tar -czf "$STAGE.tar.gz" "$STAGE"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
