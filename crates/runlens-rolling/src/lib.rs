@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use runlens_core::model::Event;
-use runlens_storage::Repository;
+use runlens_core::model::{Event, ProjectInfo, SessionInfo, SessionState};
+use runlens_storage::{Repository, StorageError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -87,9 +87,44 @@ impl RollingRecorder {
 
     pub fn insert_event(&self, event: &Event) -> Result<(), RollingError> {
         match &self.active {
-            Some(repo) => repo
-                .insert_event(event)
-                .map_err(|e| RollingError::Storage(e.to_string())),
+            Some(repo) => {
+                if repo
+                    .get_project(&event.project_id)
+                    .map_err(|e| RollingError::Storage(e.to_string()))?
+                    .is_none()
+                {
+                    repo.ensure_project(&ProjectInfo {
+                        project_id: event.project_id.clone(),
+                        name: event.project_id.clone(),
+                        root: std::env::current_dir()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        language_hints: vec![],
+                    })
+                    .map_err(|e| RollingError::Storage(e.to_string()))?;
+                }
+                if let Err(error) = repo.get_session(&event.session_id) {
+                    if !matches!(error, StorageError::EventNotFound(_)) {
+                        return Err(RollingError::Storage(error.to_string()));
+                    }
+                    repo.create_session(&SessionInfo {
+                        session_id: event.session_id.clone(),
+                        project_id: event.project_id.clone(),
+                        state: SessionState::Recording,
+                        started_at: event.utc_timestamp,
+                        stopped_at: None,
+                        command: None,
+                        args: vec![],
+                        labels: vec![],
+                        source_event_count: 0,
+                        imported: false,
+                        bundle_origin: None,
+                    })
+                    .map_err(|e| RollingError::Storage(e.to_string()))?;
+                }
+                repo.append_event(event)
+                    .map_err(|e| RollingError::Storage(e.to_string()))
+            },
             None => Err(RollingError::Storage("no active database".into())),
         }
     }

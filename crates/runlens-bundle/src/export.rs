@@ -63,7 +63,8 @@ pub fn export_session(repo: &Repository, session_id: &str, opts: ExportOptions) 
         return Err(ExportError::VerifyFailed(format!("{e:?}")));
     }
 
-    let head_hash = events.last().and_then(|e| e.current_hash.clone()).unwrap_or_default();
+    let head_hash = events.last().and_then(|e| e.current_hash.clone());
+    let root = opts.mask_root.clone().unwrap_or(project.root);
 
     let manifest = BundleManifest {
         format_version: FORMAT_VERSION.to_string(),
@@ -74,7 +75,7 @@ pub fn export_session(repo: &Repository, session_id: &str, opts: ExportOptions) 
         project: ManifestProject {
             project_id: session.project_id.clone(),
             name: project.name,
-            root: project.root,
+            root,
             language_hints: project.language_hints,
         },
         session: ManifestSession {
@@ -90,9 +91,9 @@ pub fn export_session(repo: &Repository, session_id: &str, opts: ExportOptions) 
             bundle_origin: session.bundle_origin.clone(),
         },
         event_count: events.len() as u64,
-        head_hash: Some(head_hash),
+        head_hash: head_hash.clone(),
         invariants: InvariantSection {
-            head_hash: None,
+            head_hash,
             event_count: Some(events.len() as u64),
             payload_hash: None,
         },
@@ -102,7 +103,9 @@ pub fn export_session(repo: &Repository, session_id: &str, opts: ExportOptions) 
     let out_dir = opts.out_path.parent().unwrap_or(&PathBuf::from(".")).to_path_buf();
     std::fs::create_dir_all(&out_dir).map_err(|e| ExportError::Io(e.to_string()))?;
 
-    let file = std::fs::File::create(&opts.out_path)?;
+    let temp_path = opts.out_path.with_extension(format!("tmp.{}", std::process::id()));
+    let _ = std::fs::remove_file(&temp_path);
+    let file = std::fs::File::create(&temp_path)?;
     let encoder = GzEncoder::new(file, Compression::default());
     let mut tar = Builder::new(encoder);
 
@@ -119,5 +122,54 @@ pub fn export_session(repo: &Repository, session_id: &str, opts: ExportOptions) 
     }
 
     tar.finish()?;
+    let backup_path = opts.out_path.with_extension(format!("backup.{}", std::process::id()));
+    let _ = std::fs::remove_file(&backup_path);
+    replace_output(&temp_path, &opts.out_path, &backup_path)?;
     Ok(manifest)
+}
+
+fn replace_output(
+    temp: &std::path::Path,
+    output: &std::path::Path,
+    backup: &std::path::Path,
+) -> Result<(), ExportError> {
+    #[cfg(windows)]
+    if output.exists() {
+        use std::os::windows::ffi::OsStrExt;
+        let wide = |path: &std::path::Path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect::<Vec<_>>()
+        };
+        let output_wide = wide(output);
+        let temp_wide = wide(temp);
+        let backup_wide = wide(backup);
+        // SAFETY: wide vectors are NUL-terminated and remain alive for this call;
+        // ReplaceFileW performs replacement without exposing a partial destination.
+        let replaced = unsafe {
+            windows_sys::Win32::Storage::FileSystem::ReplaceFileW(
+                output_wide.as_ptr(),
+                temp_wide.as_ptr(),
+                backup_wide.as_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if replaced == 0 {
+            return Err(ExportError::Io(std::io::Error::last_os_error().to_string()));
+        }
+        let _ = std::fs::remove_file(backup);
+        return Ok(());
+    }
+
+    #[cfg(not(windows))]
+    if output.exists() {
+        std::fs::copy(output, backup)?;
+    }
+
+    std::fs::rename(temp, output)?;
+    let _ = std::fs::remove_file(backup);
+    Ok(())
 }

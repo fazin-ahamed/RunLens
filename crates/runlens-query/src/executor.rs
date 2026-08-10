@@ -61,8 +61,8 @@ fn sqlite_val_to_json(val: rusqlite::types::Value) -> Value {
 
 pub fn to_sql(query: &Query) -> Result<(String, Vec<Box<dyn rusqlite::types::ToSql>>), RqlError> {
     let table = match query.source.to_lowercase().as_str() {
-        "events" => "events",
-        "sessions" => "sessions",
+        "events" => "event",
+        "sessions" => "session",
         s => return Err(RqlError::UnknownSource(s.to_string())),
     };
 
@@ -90,7 +90,7 @@ pub fn to_sql(query: &Query) -> Result<(String, Vec<Box<dyn rusqlite::types::ToS
     }
 
     if !query.group_by.is_empty() {
-        let cols: Vec<&str> = query.group_by.iter().map(|s| s.as_str()).collect();
+        let cols: Vec<String> = query.group_by.iter().map(|s| field_col(s)).collect();
         sql.push_str(" GROUP BY ");
         sql.push_str(&cols.join(", "));
     }
@@ -114,26 +114,26 @@ pub fn to_sql(query: &Query) -> Result<(String, Vec<Box<dyn rusqlite::types::ToS
 fn field_col(field: &str) -> String {
     // RQL field names are friendlier than the raw column names.
     let col = match field {
-        "id" => "event_id",
+        "id" | "event_id" => "id",
         "session_id" => "session_id",
         "sequence" => "sequence",
         "kind" => "kind",
         "severity" => "severity",
-        "source" => "source_kind",
-        "source_value" => "source_value",
-        "timestamp" => "utc_timestamp",
+        "source" | "source_kind" => "source",
+        "timestamp" | "utc_timestamp" => "utc_timestamp",
         "duration_ms" => "duration_ns",
         "correlation_id" => "correlation_id",
         "parent_event_id" => "parent_event_id",
         "payload" => "payload_json",
         "classification" => "classification",
-        "error" => "is_error_like",
         "project_id" => "project_id",
         "command" => "command",
+        "args" => "args_json",
         "state" => "state",
         "started_at" => "started_at",
         "stopped_at" => "stopped_at",
-        "label" => "labels",
+        "label" | "labels" => "labels_json",
+        "event_count" => "source_event_count",
         _ => field,
     };
     format!("\"{col}\"")
@@ -192,7 +192,7 @@ fn time_window_to_sql(tw: &TimeWindow, table: &str) -> (String, Vec<Box<dyn rusq
         TimeDirection::After => ">",
     };
 
-    let ts_col = if table == "sessions" {
+    let ts_col = if table == "session" {
         "started_at"
     } else {
         "utc_timestamp"

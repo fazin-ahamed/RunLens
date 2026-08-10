@@ -1,10 +1,11 @@
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
+use runlens_core::chain;
 use runlens_core::model::{
     Event, EventSource, PrivacyClassification, ProjectInfo, SessionInfo, SessionState, Severity,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{StorageError, StorageResult};
 use crate::migrations;
@@ -44,67 +45,73 @@ impl Repository {
     }
 
     pub fn insert_event(&self, event: &Event) -> StorageResult<()> {
+        self.append_event(event)
+    }
+
+    pub fn insert_event_unchecked(&self, event: &Event) -> StorageResult<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "INSERT INTO event (id, session_id, project_id, sequence, source, kind, severity, utc_timestamp, monotonic_ns, duration_ns, correlation_id, parent_event_id, payload_version, payload_json, classification, previous_hash, current_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-            params![
-                event.event_id,
-                event.session_id,
-                event.project_id,
-                event.sequence,
-                event.source.to_string(),
-                event.kind,
-                event.severity.to_string(),
-                event.utc_timestamp.to_rfc3339(),
-                event.monotonic_ns,
-                event.duration_ns,
-                event.correlation_id,
-                event.parent_event_id,
-                event.payload_version,
-                serde_json::to_string(&event.payload)?,
-                event.classification.to_string(),
-                event.previous_hash,
-                event.current_hash,
-            ],
-        )?;
-        Ok(())
+        insert_event_on(&conn, event)
     }
 
     pub fn append_event(&self, event: &Event) -> StorageResult<()> {
-        self.insert_event(event)
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let session: Option<(String, String)> = tx
+            .query_row(
+                "SELECT state, project_id FROM session WHERE id = ?1",
+                params![event.session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((state, project_id)) = session else {
+            return Err(StorageError::EventNotFound(event.session_id.clone()));
+        };
+        if project_id != event.project_id {
+            return Err(StorageError::ProjectConflict(format!(
+                "event project {} does not match session project {}",
+                event.project_id, project_id
+            )));
+        }
+        if state != "recording" {
+            return Err(StorageError::SessionNotRecording(event.session_id.clone()));
+        }
+
+        insert_event_on(&tx, event)?;
+        tx.execute(
+            "UPDATE session SET source_event_count = (SELECT COUNT(*) FROM event WHERE session_id = ?1) WHERE id = ?1",
+            params![event.session_id],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn batch_append_events(&self, events: &[Event]) -> StorageResult<()> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let mut session_ids: Vec<&str> = Vec::new();
+        let mut session_ids: Vec<String> = Vec::new();
         for event in events {
-            tx.execute(
-                "INSERT INTO event (id, session_id, project_id, sequence, source, kind, severity, utc_timestamp, monotonic_ns, duration_ns, correlation_id, parent_event_id, payload_version, payload_json, classification, previous_hash, current_hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-                params![
-                    event.event_id,
-                    event.session_id,
-                    event.project_id,
-                    event.sequence,
-                    event.source.to_string(),
-                    event.kind,
-                    event.severity.to_string(),
-                    event.utc_timestamp.to_rfc3339(),
-                    event.monotonic_ns,
-                    event.duration_ns,
-                    event.correlation_id,
-                    event.parent_event_id,
-                    event.payload_version,
-                    serde_json::to_string(&event.payload)?,
-                    event.classification.to_string(),
-                    event.previous_hash,
-                    event.current_hash,
-                ],
-            )?;
-            if !session_ids.contains(&event.session_id.as_str()) {
-                session_ids.push(event.session_id.as_str());
+            let session: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT state, project_id FROM session WHERE id = ?1",
+                    params![event.session_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((state, project_id)) = session else {
+                return Err(StorageError::EventNotFound(event.session_id.clone()));
+            };
+            if project_id != event.project_id {
+                return Err(StorageError::ProjectConflict(format!(
+                    "event project {} does not match session project {}",
+                    event.project_id, project_id
+                )));
+            }
+            if state != "recording" {
+                return Err(StorageError::SessionNotRecording(event.session_id.clone()));
+            }
+            insert_event_on(&tx, event)?;
+            if !session_ids.contains(&event.session_id) {
+                session_ids.push(event.session_id.clone());
             }
         }
         for sid in &session_ids {
@@ -157,7 +164,7 @@ impl Repository {
 
     pub fn create_session(&self, info: &SessionInfo) -> StorageResult<()> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
+        match conn.execute(
             "INSERT INTO session (id, project_id, state, started_at, stopped_at, command, args_json, labels_json, source_event_count, imported, bundle_origin)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
@@ -173,8 +180,15 @@ impl Repository {
                 info.imported,
                 info.bundle_origin,
             ],
-        )?;
-        Ok(())
+        ) {
+            Ok(_) => Ok(()),
+            Err(rusqlite::Error::SqliteFailure(_, Some(message)))
+                if message.contains("session.id") =>
+            {
+                Err(StorageError::SessionExists(info.session_id.clone()))
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn update_session_state(
@@ -195,6 +209,132 @@ impl Repository {
                 session_id,
             ],
         )?;
+        Ok(())
+    }
+
+    pub fn complete_recording_session(&self, session_id: &str) -> StorageResult<()> {
+        self.complete_recording_sessions(std::slice::from_ref(&session_id.to_owned()))
+    }
+
+    pub fn complete_recording_sessions(&self, session_ids: &[String]) -> StorageResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for session_id in session_ids {
+            let state: Option<String> = tx
+                .query_row("SELECT state FROM session WHERE id = ?1", params![session_id], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            if state.as_deref() != Some("recording") {
+                return match state {
+                    None => Err(StorageError::EventNotFound(session_id.clone())),
+                    Some(_) => Err(StorageError::SessionNotRecording(session_id.clone())),
+                };
+            }
+        }
+        for session_id in session_ids {
+            tx.execute(
+                "UPDATE session SET state = ?1, stopped_at = ?2,
+                 source_event_count = (SELECT COUNT(*) FROM event WHERE session_id = ?3)
+                 WHERE id = ?3",
+                params![SessionState::Complete.to_string(), Utc::now().to_rfc3339(), session_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_session(&self, session_id: &str) -> StorageResult<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM event WHERE session_id = ?1", params![session_id])?;
+        tx.execute("DELETE FROM redaction WHERE session_id = ?1", params![session_id])?;
+        tx.execute("DELETE FROM session WHERE id = ?1", params![session_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_imported_session(
+        &self,
+        project: &ProjectInfo,
+        session: &SessionInfo,
+        events: &[Event],
+        overwrite: bool,
+    ) -> StorageResult<()> {
+        if session.project_id != project.project_id {
+            return Err(StorageError::BadData("session project does not match project".into()));
+        }
+        if !session.imported || session.state != SessionState::ImportedReadOnly {
+            return Err(StorageError::BadData(
+                "replacement session must be imported read-only".into(),
+            ));
+        }
+        if session.source_event_count != events.len() as u64 {
+            return Err(StorageError::BadData(
+                "session event count does not match events".into(),
+            ));
+        }
+        if events.iter().any(|event| {
+            event.project_id.to_string() != project.project_id || event.session_id.to_string() != session.session_id
+        }) {
+            return Err(StorageError::BadData(
+                "event relationship does not match session".into(),
+            ));
+        }
+        chain::verify_chain(events).map_err(|error| StorageError::BadData(format!("{error:?}")))?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let language_hints = serde_json::to_string(&project.language_hints)?;
+        let existing_project: Option<(String, String, String)> = tx
+            .query_row(
+                "SELECT name, root, language_hints_json FROM project WHERE id = ?1",
+                params![project.project_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        if let Some((name, root, existing_hints)) = &existing_project {
+            if name != &project.name || root != &project.root || existing_hints != &language_hints {
+                return Err(StorageError::ProjectConflict(project.project_id.clone()));
+            }
+        }
+        let existing_session: Option<(String, bool)> = tx
+            .query_row(
+                "SELECT state, imported FROM session WHERE id = ?1",
+                params![session.session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if existing_session.is_some() {
+            if !overwrite {
+                return Err(StorageError::SessionExists(session.session_id.clone()));
+            }
+            let (state, imported) = existing_session.unwrap();
+            if !imported || state != SessionState::ImportedReadOnly.to_string() {
+                return Err(StorageError::SessionExists(session.session_id.clone()));
+            }
+            tx.execute("DELETE FROM event WHERE session_id = ?1", params![session.session_id])?;
+            tx.execute(
+                "DELETE FROM redaction WHERE session_id = ?1",
+                params![session.session_id],
+            )?;
+            tx.execute("DELETE FROM session WHERE id = ?1", params![session.session_id])?;
+        }
+
+        if existing_project.is_none() {
+            tx.execute(
+                "INSERT INTO project (id, name, root, language_hints_json) VALUES (?1, ?2, ?3, ?4)",
+                params![project.project_id, project.name, project.root, language_hints],
+            )?;
+        }
+        insert_session_on(&tx, session)?;
+        for event in events {
+            insert_event_on(&tx, event)?;
+        }
+        tx.execute(
+            "UPDATE session SET source_event_count = ?1 WHERE id = ?2",
+            params![events.len() as u64, session.session_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -321,6 +461,54 @@ impl Repository {
         }
         Ok(findings)
     }
+}
+
+fn insert_event_on(conn: &Connection, event: &Event) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO event (id, session_id, project_id, sequence, source, kind, severity, utc_timestamp, monotonic_ns, duration_ns, correlation_id, parent_event_id, payload_version, payload_json, classification, previous_hash, current_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        params![
+            event.event_id,
+            event.session_id,
+            event.project_id,
+            event.sequence,
+            event.source.to_string(),
+            event.kind,
+            event.severity.to_string(),
+            event.utc_timestamp.to_rfc3339(),
+            event.monotonic_ns,
+            event.duration_ns,
+            event.correlation_id,
+            event.parent_event_id,
+            event.payload_version,
+            serde_json::to_string(&event.payload)?,
+            event.classification.to_string(),
+            event.previous_hash,
+            event.current_hash,
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_session_on(conn: &Connection, info: &SessionInfo) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO session (id, project_id, state, started_at, stopped_at, command, args_json, labels_json, source_event_count, imported, bundle_origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            info.session_id,
+            info.project_id,
+            info.state.to_string(),
+            info.started_at.to_rfc3339(),
+            info.stopped_at.map(|t| t.to_rfc3339()),
+            info.command,
+            serde_json::to_string(&info.args)?,
+            serde_json::to_string(&info.labels)?,
+            info.source_event_count,
+            info.imported,
+            info.bundle_origin,
+        ],
+    )?;
+    Ok(())
 }
 
 fn row_to_event(row: &rusqlite::Row) -> rusqlite::Result<Event> {
@@ -486,7 +674,7 @@ mod tests {
     fn insert_and_retrieve() {
         let repo = Repository::in_memory().unwrap();
         let event = sample_event(1);
-        repo.insert_event(&event).unwrap();
+        repo.insert_event_unchecked(&event).unwrap();
 
         let got = repo.get_event(&event.event_id).unwrap();
         assert_eq!(got.event_id, event.event_id);
@@ -511,7 +699,7 @@ mod tests {
         for seq in 0..5 {
             let mut event = sample_event(seq);
             event.session_id = session.to_string();
-            repo.insert_event(&event).unwrap();
+            repo.insert_event_unchecked(&event).unwrap();
             ids.push(event.event_id.clone());
         }
 
@@ -551,6 +739,117 @@ mod tests {
         let got = repo.get_session("test-session").unwrap();
         assert_eq!(got.session_id, "test-session");
         assert_eq!(got.state, SessionState::Preparing);
+    }
+
+    #[test]
+    fn append_event_rejects_completed_session() {
+        let repo = Repository::in_memory().unwrap();
+        repo.ensure_project(&ProjectInfo {
+            project_id: "project".into(),
+            name: "test".into(),
+            root: "/tmp".into(),
+            language_hints: vec![],
+        })
+        .unwrap();
+        repo.create_session(&SessionInfo {
+            session_id: "session".into(),
+            project_id: "project".into(),
+            state: SessionState::Complete,
+            started_at: Utc::now(),
+            stopped_at: Some(Utc::now()),
+            command: None,
+            args: vec![],
+            labels: vec![],
+            source_event_count: 0,
+            imported: false,
+            bundle_origin: None,
+        })
+        .unwrap();
+
+        let mut event = sample_event(0);
+        event.session_id = "session".into();
+        event.project_id = "project".into();
+
+        assert!(repo.append_event(&event).is_err());
+        assert!(repo.batch_append_events(std::slice::from_ref(&event)).is_err());
+        assert!(repo.list_events("session").unwrap().is_empty());
+    }
+
+    #[test]
+    fn append_event_rejects_missing_or_cross_project_session() {
+        let repo = Repository::in_memory().unwrap();
+        repo.ensure_project(&ProjectInfo {
+            project_id: "project".into(),
+            name: "test".into(),
+            root: "/tmp".into(),
+            language_hints: vec![],
+        })
+        .unwrap();
+        repo.create_session(&SessionInfo {
+            session_id: "session".into(),
+            project_id: "project".into(),
+            state: SessionState::Recording,
+            started_at: Utc::now(),
+            stopped_at: None,
+            command: None,
+            args: vec![],
+            labels: vec![],
+            source_event_count: 0,
+            imported: false,
+            bundle_origin: None,
+        })
+        .unwrap();
+
+        let mut missing = sample_event(0);
+        missing.session_id = "missing".into();
+        assert!(repo.append_event(&missing).is_err());
+        assert!(repo.batch_append_events(std::slice::from_ref(&missing)).is_err());
+
+        let mut cross_project = sample_event(1);
+        cross_project.session_id = "session".into();
+        cross_project.project_id = "other".into();
+        assert!(repo.append_event(&cross_project).is_err());
+        assert!(repo.batch_append_events(std::slice::from_ref(&cross_project)).is_err());
+        assert!(repo.list_events("session").unwrap().is_empty());
+    }
+
+    #[test]
+    fn imported_replace_rejects_project_metadata_conflict() {
+        let repo = Repository::in_memory().unwrap();
+        repo.ensure_project(&ProjectInfo {
+            project_id: "project".into(),
+            name: "existing".into(),
+            root: "/existing".into(),
+            language_hints: vec![],
+        })
+        .unwrap();
+        let session = SessionInfo {
+            session_id: "session".into(),
+            project_id: "project".into(),
+            state: SessionState::ImportedReadOnly,
+            started_at: Utc::now(),
+            stopped_at: None,
+            command: None,
+            args: vec![],
+            labels: vec![],
+            source_event_count: 0,
+            imported: true,
+            bundle_origin: None,
+        };
+        let result = repo.replace_imported_session(
+            &ProjectInfo {
+                project_id: "project".into(),
+                name: "incoming".into(),
+                root: "/incoming".into(),
+                language_hints: vec![],
+            },
+            &session,
+            &[],
+            true,
+        );
+        assert!(matches!(result, Err(StorageError::ProjectConflict(_))));
+        assert_eq!(repo.get_project("project").unwrap().unwrap().name, "existing");
+        assert!(repo.get_session("session").is_err());
     }
 
     #[test]
@@ -602,7 +901,7 @@ mod tests {
         let repo = Repository::in_memory().unwrap();
         let r2 = repo.clone();
         let event = sample_event(0);
-        r2.insert_event(&event).unwrap();
+        r2.insert_event_unchecked(&event).unwrap();
         repo.get_event(&event.event_id).unwrap();
     }
 }

@@ -1,15 +1,14 @@
 # runlens-bundle
 
-Portable `.runlens` archive format — deterministic gzip-compressed tar with versioned manifest, JSONL event chunks, and content-addressed blobs.
+Portable `.runlens` archive format: gzip-compressed tar with a versioned
+manifest, invariant hashes, and one JSON file per event.
 
 ## Format
 
 ```
 bundle.toml              # versioned manifest
 invariants.json          # canonical hash chain hashes
-events-0.jsonl           # one JSON Event per line
-events-N.jsonl           # continuation chunks (5k events each)
-artifacts/<hash>.bin     # content-addressed blobs (2-level fan-out)
+events/<event-id>.json   # one JSON Event per file
 ```
 
 ## Safety
@@ -18,3 +17,4 @@ artifacts/<hash>.bin     # content-addressed blobs (2-level fan-out)
 - Manifest version gating (`COMPATIBLE_VERSIONS`)
 - Chain re-verification on import
 - Size-mismatch detection per tar entry
+- `artifacts/` entries are rejected; exporter emits no artifact files
