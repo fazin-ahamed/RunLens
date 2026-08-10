@@ -10,8 +10,8 @@ use tracing::warn;
 
 use runlens_storage::Repository;
 
-pub async fn run(repo: Repository, port: u16) -> anyhow::Result<()> {
-    let app = Router::new()
+pub fn router(repo: Repository) -> Router {
+    Router::new()
         .route(
             "/mcp",
             post({
@@ -22,7 +22,11 @@ pub async fn run(repo: Repository, port: u16) -> anyhow::Result<()> {
         .route(
             "/tools",
             get(|| async { Json(serde_json::json!({ "tools": crate::tools::list_tool_definitions() })) }),
-        );
+        )
+}
+
+pub async fn run(repo: Repository, port: u16) -> anyhow::Result<()> {
+    let app = router(repo);
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     warn!(?port, "runlens mcp listening loopback");
@@ -55,28 +59,31 @@ async fn handle_rpc(repo: &Repository, req: Value) -> impl IntoResponse {
                     Err(e) => {
                         return (
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            Json(serde_json::json!({
-                                "jsonrpc": "2.0",
-                                "id": id,
-                                "error": {"code":-32603,"message":e.to_string()}
-                            })),
+                            Json(error_response(id, -32603, e.to_string())),
                         );
                     },
                 },
-                Err(e) => serde_json::json!({
-                    "error": {"code":-32602,"message":e.to_string()}
-                }),
+                Err(e) => return (StatusCode::OK, Json(error_response(id, -32602, e.to_string()))),
             },
-            None => serde_json::json!({
-                "error": {"code":-32602,"message":"missing tool name"}
-            }),
+            None => return (StatusCode::OK, Json(error_response(id, -32602, "missing tool name"))),
         },
-        _ => serde_json::json!({
-            "error": {"code":-32601,"message":format!("method not found: {method}")}
-        }),
+        _ => {
+            return (
+                StatusCode::OK,
+                Json(error_response(id, -32601, format!("method not found: {method}"))),
+            )
+        },
     };
     (
         StatusCode::OK,
         Json(serde_json::json!({ "jsonrpc":"2.0","id":id,"result":payload })),
     )
+}
+
+fn error_response(id: Option<Value>, code: i32, message: impl Into<String>) -> Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {"code": code, "message": message.into()}
+    })
 }

@@ -1,23 +1,29 @@
-use crate::pipeline::IngestHandle;
-use crate::subscription::SubscriptionManager;
+use crate::state::DaemonState;
 use futures_util::{SinkExt, StreamExt};
-use runlens_core::event_v2::EventV2;
 use runlens_core::protocol::{self, IpcMessage, JsonRpcError};
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, Notify, RwLock};
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 
-pub async fn serve(
-    port: u16,
-    ingest: IngestHandle,
-    subscriptions: Arc<SubscriptionManager>,
-    shutdown: Arc<Notify>,
-) -> anyhow::Result<()> {
+pub async fn serve(port: u16, state: Arc<RwLock<DaemonState>>, shutdown: Arc<Notify>) -> anyhow::Result<()> {
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).await?;
+    serve_listener(listener, state, shutdown).await
+}
+
+pub async fn bind(port: u16) -> anyhow::Result<TcpListener> {
+    Ok(TcpListener::bind(format!("127.0.0.1:{port}")).await?)
+}
+
+pub async fn serve_listener(
+    listener: TcpListener,
+    state: Arc<RwLock<DaemonState>>,
+    shutdown: Arc<Notify>,
+) -> anyhow::Result<()> {
+    let addr = listener.local_addr()?;
     info!(addr = %addr, "daemon ws listening");
 
     loop {
@@ -35,10 +41,9 @@ pub async fn serve(
                         continue;
                     }
                 };
-                let ingest = ingest.clone();
-                let subs = subscriptions.clone();
+                let state = state.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle_connection(stream, ingest, subs).await {
+                    if let Err(e) = handle_connection(stream, state).await {
                         warn!("ws connection from {peer}: {e}");
                     }
                 });
@@ -50,12 +55,12 @@ pub async fn serve(
 
 async fn handle_connection(
     stream: tokio::net::TcpStream,
-    ingest: IngestHandle,
-    subscriptions: Arc<SubscriptionManager>,
+    state: Arc<RwLock<DaemonState>>,
 ) -> Result<(), anyhow::Error> {
     let ws_stream = accept_async(stream).await?;
     let (mut ws_sender, mut ws_receiver) = ws_stream.split();
 
+    let subscriptions = state.read().await.subscriptions.clone();
     let (_sub_id, mut sub_rx) = subscriptions.subscribe(None).await;
 
     loop {
@@ -63,8 +68,15 @@ async fn handle_connection(
             ws_msg = ws_receiver.next() => {
                 match ws_msg {
                     Some(Ok(Message::Text(text))) => {
-                        if let Err(e) = handle_message(&text, &ingest).await {
-                            warn!("ws message error: {e}");
+                        match handle_message(&text, &state).await {
+                            Ok(Some(response)) => {
+                                let text = serde_json::to_string(&response)?;
+                                if ws_sender.send(Message::Text(text.into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => warn!("ws message error: {e}"),
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -106,25 +118,40 @@ async fn handle_connection(
     Ok(())
 }
 
-async fn handle_message(text: &str, ingest: &IngestHandle) -> Result<(), JsonRpcError> {
+async fn handle_message(
+    text: &str,
+    state: &Arc<RwLock<DaemonState>>,
+) -> Result<Option<serde_json::Value>, JsonRpcError> {
     let msg = IpcMessage::parse(text.as_bytes())?;
     match msg {
-        IpcMessage::Notification(notif) => match notif.method.as_str() {
-            protocol::methods::EVENT_EMIT | protocol::methods::DAEMON_INGEST => {
-                let event: EventV2 = serde_json::from_value(notif.params.unwrap_or_default())
-                    .map_err(|e| JsonRpcError::invalid_params(format!("invalid event payload: {e}")))?;
-                ingest
-                    .ingest(event)
-                    .await
-                    .map_err(|_| JsonRpcError::internal_error("ingest channel closed"))?;
-            },
-            _ => {
-                warn!("unknown ws notification method: {}", notif.method);
-            },
+        IpcMessage::Notification(notif) => {
+            if let Err(e) = crate::ipc::handle_method(&notif.method, notif.params, state).await {
+                warn!("ws notification error: {e}");
+            }
+            Ok(None)
         },
         IpcMessage::Request(req) => {
-            warn!("unexpected request in ws message: {}", req.method);
+            let id = match req.id {
+                runlens_core::protocol::JsonRpcId::Num(n) => serde_json::json!(n),
+                runlens_core::protocol::JsonRpcId::Str(s) => serde_json::json!(s),
+                runlens_core::protocol::JsonRpcId::Null => serde_json::Value::Null,
+            };
+            let response = match crate::ipc::handle_method(&req.method, req.params, state).await {
+                Ok(result) => serde_json::json!({
+                    "jsonrpc": protocol::JSON_RPC_VERSION,
+                    "id": id,
+                    "result": result,
+                }),
+                Err(err) => serde_json::json!({
+                    "jsonrpc": protocol::JSON_RPC_VERSION,
+                    "id": id,
+                    "error": {
+                        "code": err.code,
+                        "message": err.message,
+                    },
+                }),
+            };
+            Ok(Some(response))
         },
     }
-    Ok(())
 }

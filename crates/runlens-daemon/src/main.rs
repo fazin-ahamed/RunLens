@@ -35,15 +35,15 @@ async fn main() -> anyhow::Result<()> {
     let port: u16 = std::env::var("RUNLENS_DAEMON_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(9876);
+        .unwrap_or(9877);
 
     let ws_port: u16 = std::env::var("RUNLENS_WS_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(6790);
+        .unwrap_or(9876);
 
-    let port_path = discovery::write_ports(&project_root, port, ws_port).await?;
-    info!(port, ws_port, path = %port_path.display(), "daemon ports written");
+    let ipc_listener = ipc::bind(port).await?;
+    let ws_listener = ws::bind(ws_port).await?;
 
     let repo = Repository::open(&db_path)?;
     let subscriptions = Arc::new(SubscriptionManager::new());
@@ -57,13 +57,21 @@ async fn main() -> anyhow::Result<()> {
         repo,
     )));
 
-    let daemon_shutdown = shutdown.clone();
-    let ipc_fut = ipc::serve(port, state.clone(), daemon_shutdown);
+    let port_path = discovery::write_ports(&project_root, port, ws_port).await?;
+    let pid_path = match discovery::write_pid(&project_root, std::process::id()).await {
+        Ok(path) => path,
+        Err(error) => {
+            discovery::remove_port(&project_root).await;
+            return Err(error);
+        },
+    };
+    info!(port, ws_port, ports = %port_path.display(), pid = %pid_path.display(), "daemon discovery written");
 
-    let ws_ingest = state.read().await.ingest.clone();
-    let ws_subs = state.read().await.subscriptions.clone();
+    let daemon_shutdown = shutdown.clone();
+    let ipc_fut = ipc::serve_listener(ipc_listener, state.clone(), daemon_shutdown);
+
     let ws_shutdown = shutdown.clone();
-    let ws_fut = ws::serve(ws_port, ws_ingest, ws_subs, ws_shutdown);
+    let ws_fut = ws::serve_listener(ws_listener, state.clone(), ws_shutdown);
 
     #[cfg(unix)]
     let sig_fut = {
@@ -100,7 +108,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    discovery::remove_port(&project_root).await;
+    discovery::remove_owned(&project_root, std::process::id()).await;
     info!("daemon stopped");
     Ok(())
 }

@@ -3,11 +3,8 @@ use crate::subscription::SubscriptionManager;
 use chrono::{DateTime, Utc};
 use runlens_storage::repo::Repository;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::{Notify, RwLock};
-
-static NEXT_SESSION_NUM: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct ActiveSession {
@@ -41,10 +38,6 @@ impl DaemonState {
             subscriptions,
             repo,
         }
-    }
-
-    pub fn next_session_num() -> u64 {
-        NEXT_SESSION_NUM.fetch_add(1, Ordering::SeqCst)
     }
 
     pub fn uptime_secs(&self) -> u64 {

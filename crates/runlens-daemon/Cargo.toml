@@ -18,7 +18,11 @@ workspace = true
 
 [dependencies]
 runlens-core = { path = "../runlens-core" }
+runlens-recorder = { path = "../runlens-recorder" }
 runlens-storage = { path = "../runlens-storage" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 axum = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }

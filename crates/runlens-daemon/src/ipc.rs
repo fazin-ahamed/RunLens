@@ -1,5 +1,6 @@
 use crate::state::DaemonState;
 use runlens_core::event_v2::EventV2;
+use runlens_core::identifier::Identifier;
 use runlens_core::model::{SessionInfo, SessionState};
 use runlens_core::protocol::{self, IpcMessage, JsonRpcError, JsonRpcId, JsonRpcResponse};
 use runlens_graph::critical::critical_path;
@@ -7,6 +8,7 @@ use runlens_graph::diff;
 use runlens_graph::graph::GraphBuilder;
 use runlens_graph::span::follow_chain;
 use runlens_query::{run_explain, run_query};
+use runlens_storage::StorageError;
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -17,6 +19,19 @@ use tracing::{info, warn};
 pub async fn serve(port: u16, state: Arc<RwLock<DaemonState>>, shutdown: Arc<Notify>) -> anyhow::Result<()> {
     let addr = format!("127.0.0.1:{port}");
     let listener = TcpListener::bind(&addr).await?;
+    serve_listener(listener, state, shutdown).await
+}
+
+pub async fn bind(port: u16) -> anyhow::Result<TcpListener> {
+    Ok(TcpListener::bind(format!("127.0.0.1:{port}")).await?)
+}
+
+pub async fn serve_listener(
+    listener: TcpListener,
+    state: Arc<RwLock<DaemonState>>,
+    shutdown: Arc<Notify>,
+) -> anyhow::Result<()> {
+    let addr = listener.local_addr()?;
     info!(addr = %addr, "daemon ipc listening");
 
     loop {
@@ -114,7 +129,7 @@ fn error_response(id: serde_json::Value, err: JsonRpcError) -> serde_json::Value
     })
 }
 
-async fn handle_method(
+pub async fn handle_method(
     method: &str,
     params: Option<Value>,
     state: &Arc<RwLock<DaemonState>>,
@@ -135,15 +150,42 @@ async fn handle_method(
             state.read().await.signal_shutdown();
             Ok(serde_json::json!({"shutdown": "ok"}))
         },
+        protocol::methods::EVENT_EMIT => {
+            let payload = params
+                .and_then(|v| v.get("event").cloned())
+                .ok_or_else(|| JsonRpcError::invalid_params("missing event payload"))?;
+            ingest_event(payload, state).await?;
+            Ok(serde_json::json!({"ingested": true}))
+        },
+        protocol::methods::EVENT_EMIT_BATCH => {
+            let events = params
+                .and_then(|v| v.get("events").cloned())
+                .ok_or_else(|| JsonRpcError::invalid_params("missing events payload"))?;
+            let mut accepted = 0;
+            let mut rejected = Vec::new();
+            let events = events
+                .as_array()
+                .ok_or_else(|| JsonRpcError::invalid_params("events must be an array"))?;
+            for (index, raw_event) in events.iter().enumerate() {
+                match serde_json::from_value::<EventV2>(raw_event.clone()) {
+                    Ok(_) => match ingest_event(raw_event.clone(), state).await {
+                        Ok(()) => accepted += 1,
+                        Err(error) => rejected.push(serde_json::json!({
+                            "index": index,
+                            "reason": error.message,
+                        })),
+                    },
+                    Err(error) => rejected.push(serde_json::json!({
+                        "index": index,
+                        "reason": format!("invalid event: {error}"),
+                    })),
+                }
+            }
+            Ok(serde_json::json!({"accepted": accepted, "rejected": rejected}))
+        },
         protocol::methods::DAEMON_INGEST => {
             let payload = params.ok_or_else(|| JsonRpcError::invalid_params("missing event payload"))?;
-            let event: EventV2 = serde_json::from_value(payload)
-                .map_err(|e| JsonRpcError::invalid_params(format!("invalid event: {e}")))?;
-            let s = state.read().await;
-            s.ingest
-                .ingest(event)
-                .await
-                .map_err(|_| JsonRpcError::internal_error("ingest channel closed; daemon shutting down"))?;
+            ingest_event(payload, state).await?;
             Ok(serde_json::json!({"ingested": true}))
         },
         protocol::methods::DAEMON_SUBSCRIBE => {
@@ -186,36 +228,51 @@ async fn handle_method(
             }
             Ok(session_json)
         },
-        protocol::methods::RECORD_START => {
-            let s = state.read().await;
-            let session_id = format!("rec-{}", DaemonState::next_session_num());
-            let info = SessionInfo {
-                session_id: session_id.clone(),
-                project_id: "default".into(),
-                state: SessionState::Recording,
-                started_at: chrono::Utc::now(),
-                stopped_at: None,
-                command: params.and_then(|v| v.get("command").and_then(|c| c.as_str().map(String::from))),
-                args: vec![],
-                labels: vec![],
-                source_event_count: 0,
-                imported: false,
-                bundle_origin: None,
+        protocol::methods::SESSION_START | protocol::methods::RECORD_START => start_session(params, state).await,
+        protocol::methods::SESSION_STOP | protocol::methods::RECORD_STOP => {
+            let session_ids = {
+                let s = state.read().await;
+                if let Some(session_id) =
+                    params.and_then(|v| v.get("session_id").and_then(|s| s.as_str().map(String::from)))
+                {
+                    vec![session_id]
+                } else {
+                    let active: Vec<String> = s.active_sessions.read().await.keys().cloned().collect();
+                    if !active.is_empty() {
+                        if active.len() > 1 {
+                            return Err(JsonRpcError::invalid_params(
+                                "session_id is required when multiple sessions are recording",
+                            ));
+                        }
+                        active
+                    } else {
+                        let persisted: Vec<String> = s
+                            .repo
+                            .list_recent_sessions(100)
+                            .map_err(|e| JsonRpcError::internal_error(format!("listing active sessions: {e}")))?
+                            .into_iter()
+                            .filter(|session| session.state == SessionState::Recording)
+                            .map(|session| session.session_id)
+                            .collect();
+                        if persisted.len() > 1 {
+                            return Err(JsonRpcError::invalid_params(
+                                "session_id is required when multiple sessions are recording",
+                            ));
+                        }
+                        persisted
+                    }
+                }
             };
-            s.repo
-                .create_session(&info)
-                .map_err(|e| JsonRpcError::internal_error(format!("creating session: {e}")))?;
-            s.register_session(session_id.clone()).await;
-            Ok(serde_json::json!({"session_id": session_id}))
-        },
-        protocol::methods::RECORD_STOP => {
+            if session_ids.is_empty() {
+                return Err(JsonRpcError::internal_error("no active recording sessions"));
+            }
             let s = state.read().await;
-            let session_id = params.and_then(|v| v.get("session_id").and_then(|s| s.as_str().map(String::from)));
-            if let Some(sid) = session_id {
-                s.repo
-                    .update_session_state(&sid, SessionState::Complete, Some(chrono::Utc::now()), None, 0)
-                    .map_err(|e| JsonRpcError::internal_error(format!("stopping session {sid}: {e}")))?;
-                s.unregister_session(&sid).await;
+            s.repo
+                .complete_recording_sessions(&session_ids)
+                .map_err(|e| JsonRpcError::internal_error(format!("stopping sessions: {e}")))?;
+            drop(s);
+            for sid in &session_ids {
+                state.read().await.unregister_session(sid).await;
             }
             Ok(serde_json::json!({"stopped": true}))
         },
@@ -300,4 +357,87 @@ async fn handle_method(
         },
         _ => Err(JsonRpcError::method_not_found(format!("unknown method: {method}"))),
     }
+}
+
+async fn ingest_event(payload: Value, state: &Arc<RwLock<DaemonState>>) -> Result<(), JsonRpcError> {
+    let event: EventV2 =
+        serde_json::from_value(payload).map_err(|e| JsonRpcError::invalid_params(format!("invalid event: {e}")))?;
+    let s = state.read().await;
+    s.ingest
+        .ingest(event)
+        .await
+        .map_err(|e| JsonRpcError::internal_error(format!("event was not persisted: {e}")))?;
+    Ok(())
+}
+
+async fn start_session(params: Option<Value>, state: &Arc<RwLock<DaemonState>>) -> Result<Value, JsonRpcError> {
+    let params = params.unwrap_or_default();
+    let project_id = params
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default")
+        .to_owned();
+    let s = state.read().await;
+    let project = runlens_core::model::ProjectInfo {
+        project_id: project_id.clone(),
+        name: project_id.clone(),
+        root: std::env::current_dir()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        language_hints: vec![],
+    };
+    let args: Vec<String> = params
+        .get("args")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|e| JsonRpcError::invalid_params(format!("invalid args: {e}")))?
+        .unwrap_or_default();
+    let labels: Vec<String> = params
+        .get("labels")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|e| JsonRpcError::invalid_params(format!("invalid labels: {e}")))?
+        .unwrap_or_default();
+    if let Some(existing) = s
+        .repo
+        .get_project(&project_id)
+        .map_err(|e| JsonRpcError::internal_error(format!("checking project: {e}")))?
+    {
+        if existing.name != project.name
+            || existing.root != project.root
+            || existing.language_hints != project.language_hints
+        {
+            return Err(JsonRpcError::internal_error(format!(
+                "project metadata conflicts: {project_id}"
+            )));
+        }
+    }
+    s.repo
+        .ensure_project(&project)
+        .map_err(|e| JsonRpcError::internal_error(format!("creating project: {e}")))?;
+    let session_id = loop {
+        let candidate = Identifier::now().to_string();
+        let info = SessionInfo {
+            session_id: candidate.clone(),
+            project_id: project_id.clone(),
+            state: SessionState::Recording,
+            started_at: chrono::Utc::now(),
+            stopped_at: None,
+            command: params.get("command").and_then(|c| c.as_str().map(String::from)),
+            args: args.clone(),
+            labels: labels.clone(),
+            source_event_count: 0,
+            imported: false,
+            bundle_origin: None,
+        };
+        match s.repo.create_session(&info) {
+            Ok(()) => break candidate,
+            Err(StorageError::SessionExists(_)) => continue,
+            Err(error) => {
+                return Err(JsonRpcError::internal_error(format!("creating session: {error}")));
+            },
+        }
+    };
+    s.register_session(session_id.clone()).await;
+    Ok(serde_json::json!({"session_id": session_id}))
 }

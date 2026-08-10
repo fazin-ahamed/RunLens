@@ -4,10 +4,10 @@ use futures_util::{SinkExt, StreamExt};
 use runlens_core::event_v2::EventV2;
 use runlens_core::identifier::Identifier;
 use runlens_core::model::{EventSource, PrivacyClassification, ProjectInfo, SessionInfo, SessionState, Severity};
-use runlens_daemon::{pipeline, subscription::SubscriptionManager, ws};
+use runlens_daemon::{pipeline, state::DaemonState, subscription::SubscriptionManager, ws};
 use runlens_storage::repo::Repository;
 use std::sync::Arc;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, RwLock};
 use tokio::time::{timeout, Duration};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -59,9 +59,16 @@ async fn setup(port: u16) -> (Repository, String, String, Arc<Notify>) {
 
     let shutdown = Arc::new(Notify::new());
 
+    let state = Arc::new(RwLock::new(DaemonState::new(
+        ":memory:".into(),
+        handle,
+        subscriptions,
+        repo.clone(),
+    )));
     let ws_shutdown = shutdown.clone();
+    let ws_state = state.clone();
     tokio::spawn(async move {
-        let _ = ws::serve(port, handle, subscriptions, ws_shutdown).await;
+        let _ = ws::serve(port, ws_state, ws_shutdown).await;
     });
 
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -128,6 +135,97 @@ async fn ws_subscription_forwards_events() {
         },
         other => panic!("expected Text message, got {:?}", other),
     }
+
+    shutdown.notify_one();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn ws_accepts_sdk_nested_event_params() {
+    let (repo, sid, pid, shutdown) = setup(19792).await;
+
+    let url = "ws://127.0.0.1:19792";
+    let (mut write, _read) = connect_async(url).await.unwrap().0.split();
+    let event = make_event(&sid, &pid, 0);
+    let notification = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "event.emit",
+        "params": {"event": event},
+    });
+    write
+        .send(Message::Text(serde_json::to_string(&notification).unwrap().into()))
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let events = repo.list_events(&sid).unwrap();
+    assert_eq!(events.len(), 1);
+
+    shutdown.notify_one();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn ws_replies_to_json_rpc_requests() {
+    let (_repo, _sid, _pid, shutdown) = setup(19793).await;
+
+    let url = "ws://127.0.0.1:19793";
+    let (mut write, mut read) = connect_async(url).await.unwrap().0.split();
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "status-1",
+        "method": "daemon.status",
+        "params": {},
+    });
+    write
+        .send(Message::Text(serde_json::to_string(&request).unwrap().into()))
+        .await
+        .unwrap();
+
+    let message = timeout(Duration::from_secs(2), read.next())
+        .await
+        .expect("timed out waiting for response")
+        .expect("stream ended")
+        .expect("ws error");
+    let Message::Text(text) = message else {
+        panic!("expected text response");
+    };
+    let response: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(response["jsonrpc"], "2.0");
+    assert_eq!(response["id"], "status-1");
+    assert_eq!(response["result"]["status"], "running");
+
+    shutdown.notify_one();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+#[tokio::test]
+async fn ws_ingest_redacts_and_seals_before_persisting() {
+    let (repo, sid, pid, shutdown) = setup(19794).await;
+
+    let url = "ws://127.0.0.1:19794";
+    let (mut write, _read) = connect_async(url).await.unwrap().0.split();
+    let mut event = make_event(&sid, &pid, 0);
+    event.payload = serde_json::json!({"token": "AKIAIOSFODNN7EXAMPLE"});
+    let notification = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "daemon.ingest",
+        "params": event,
+    });
+    write
+        .send(Message::Text(serde_json::to_string(&notification).unwrap().into()))
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let events = repo.list_events(&sid).unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].previous_hash.is_some());
+    assert!(events[0].current_hash.is_some());
+    assert_ne!(events[0].payload["token"], "AKIAIOSFODNN7EXAMPLE");
+    assert!(!repo.list_redactions(&sid).unwrap().is_empty());
 
     shutdown.notify_one();
     tokio::time::sleep(Duration::from_millis(50)).await;
