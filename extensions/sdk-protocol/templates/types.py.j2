@@ -2,16 +2,16 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass
 class EventV2:
 {% for f in required %}
-    {{ f | snake_case }}: {{ fields[f].type | py_type }}
+    {{ f | snake_case }}: {{ fields[f] | py_type }}
 {% endfor %}
 {% for f in optional %}
-    {{ f | snake_case }}: Optional[{{ fields[f].type | py_type }}] = None
+    {{ f | snake_case }}: Optional[{{ fields[f] | py_type }}] = None
 {% endfor %}
 
 

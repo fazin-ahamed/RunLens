@@ -7,8 +7,25 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
+from pathlib import Path
 
 DAEMON_BIN = os.path.join(os.path.dirname(__file__), "..", "..", "..", "target", "debug", "runlens-daemon.exe")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def missing_sdk_artifacts():
+    artifacts = {
+        "daemon": Path(DAEMON_BIN),
+        "node-sdk": REPO_ROOT / "extensions" / "sdk-node" / "dist" / "index.js",
+        "python-sdk": REPO_ROOT / "extensions" / "sdk-python" / "runlens_sdk" / "__init__.py",
+        "python-sdk-client": REPO_ROOT / "extensions" / "sdk-python" / "runlens_sdk" / "_client.py",
+        "python-sdk-types": REPO_ROOT / "extensions" / "sdk-python" / "runlens_sdk" / "_types.py",
+        "go-sdk": REPO_ROOT / "extensions" / "sdk-go" / "go.mod",
+        "go-sdk-client": REPO_ROOT / "extensions" / "sdk-go" / "client.go",
+        "go-sdk-types": REPO_ROOT / "extensions" / "sdk-go" / "types.go",
+    }
+    return [name for name, path in artifacts.items() if not path.is_file()]
 
 
 def wait_for_port(port=9876, timeout=10):
@@ -24,9 +41,11 @@ def wait_for_port(port=9876, timeout=10):
 
 
 def test_sdk_emit():
+    missing = missing_sdk_artifacts()
+    if missing:
+        raise unittest.SkipTest("SDK integration unavailable; missing artifacts: " + ", ".join(missing))
+
     env = os.environ.copy()
-    env["RUNLENS_WS_PORT"] = "9876"
-    env["RUNLENS_DAEMON_PORT"] = "9877"
 
     proc = subprocess.Popen(
         [DAEMON_BIN],
@@ -43,13 +62,15 @@ def test_sdk_emit():
         async function main() {
             await client.connect();
             await client.emit({
-                eventId: "e1", sessionId: "s1", projectId: "p1",
-                sequence: 1, source: "sdk", kind: "test.event",
+                event_id: "e1", session_id: "s1", project_id: "p1",
+                sequence: 1, source: { kind: "sdk" }, kind: "test.event",
                 severity: "info",
-                utcTimestamp: new Date().toISOString(),
-                monotonicNs: Date.now() * 1_000_000,
+                utc_timestamp: new Date().toISOString(),
+                monotonic_ns: Date.now() * 1_000_000,
+                correlation_ids: [], payload_version: 1,
                 payload: { msg: "node-test" },
                 classification: "public",
+                envelope_version: 2, schema_version: 1,
             });
             console.log("node_ok");
             await client.disconnect();
@@ -70,12 +91,14 @@ async def main():
     await client.connect()
     await client.emit({
         "event_id": "e2", "session_id": "s1", "project_id": "p1",
-        "sequence": 2, "source": "sdk", "kind": "test.event",
+        "sequence": 2, "source": {"kind": "sdk"}, "kind": "test.event",
         "severity": "info",
         "utc_timestamp": "2025-01-01T00:00:00Z",
         "monotonic_ns": 0,
+        "correlation_ids": [], "payload_version": 1,
         "payload": {"msg": "python-test"},
         "classification": "public",
+        "envelope_version": 2, "schema_version": 1,
     })
     print("py_ok")
     await client.disconnect()
@@ -103,14 +126,20 @@ func main() {
     }
     defer client.Disconnect()
     now := time.Now().UTC()
-    client.Emit(ctx, runlens.EventV2{
-        EventId: "e3", SessionId: "s1", ProjectId: "p1",
+    if err := client.Emit(ctx, runlens.EventV2{
+        EventId: "e3", SessionId: "s1", ProjectId: "p1", Sequence: 3,
+        Source: map[string]any{"kind": "sdk"},
         Kind: "test.event",
         Severity: "info",
         UtcTimestamp: now.Format(time.RFC3339), MonotonicNs: uint64(now.UnixNano()),
+        CorrelationIds: []string{}, PayloadVersion: 1,
         Payload: map[string]any{"msg": "go-test"},
         Classification: "public",
-    })
+        EnvelopeVersion: 2, SchemaVersion: 1,
+    }); err != nil {
+        fmt.Println("emit error:", err)
+        return
+    }
     fmt.Println("go_ok")
 }
 """
@@ -135,4 +164,8 @@ replace github.com/runlens/sdk-go => {os.path.abspath("./extensions/sdk-go")}
 
 
 if __name__ == "__main__":
-    test_sdk_emit()
+    try:
+        test_sdk_emit()
+    except unittest.SkipTest as exc:
+        print(f"SDK integration unavailable: {exc}", file=sys.stderr)
+        raise SystemExit(2)

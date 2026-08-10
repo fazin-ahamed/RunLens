@@ -28,17 +28,49 @@ def snake_case(s: str) -> str:
 
 
 def ts_type(t: str) -> str:
-    mapping = {"string": "string", "integer": "number", "object": "Record<string, unknown>", "array": "unknown[]"}
+    if isinstance(t, dict):
+        if t.get("type") == "array":
+            return f"{ts_type(t.get('items', 'unknown'))}[]"
+        t = t.get("type", "unknown")
+    mapping = {
+        "string": "string",
+        "integer": "number",
+        "object": "Record<string, unknown>",
+        "json": "unknown",
+        "array": "unknown[]",
+    }
     return mapping.get(t, "unknown")
 
 
 def py_type(t: str) -> str:
-    mapping = {"string": "str", "integer": "int", "object": "dict", "array": "list"}
+    if isinstance(t, dict):
+        if t.get("type") == "array":
+            return f"list[{py_type(t.get('items', 'Any'))}]"
+        t = t.get("type", "Any")
+    mapping = {
+        "string": "str",
+        "integer": "int",
+        "object": "dict[str, Any]",
+        "json": "Any",
+        "array": "list[Any]",
+    }
     return mapping.get(t, "Any")
 
 
 def go_type(t: str) -> str:
-    mapping = {"string": "string", "integer": "uint64", "object": "map[string]any", "array": "[]any"}
+    if isinstance(t, dict):
+        if t.get("format") == "int64":
+            return "int64"
+        if t.get("type") == "array":
+            return f"[]{go_type(t.get('items', 'any'))}"
+        t = t.get("type", "any")
+    mapping = {
+        "string": "string",
+        "integer": "uint64",
+        "object": "map[string]any",
+        "json": "any",
+        "array": "[]any",
+    }
     return mapping.get(t, "any")
 
 

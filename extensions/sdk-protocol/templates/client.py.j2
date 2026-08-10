@@ -4,6 +4,7 @@ import dataclasses
 import json
 from typing import Any
 import websockets
+from ._types import DAEMON_URL, EventV2
 
 
 class DaemonClient:
@@ -30,8 +31,11 @@ class DaemonClient:
                             fut.set_exception(RuntimeError(str(msg["error"])))
                         else:
                             fut.set_result(msg.get("result"))
-        except websockets.ConnectionClosed:
-            pass
+        except Exception as exc:
+            for fut in self._pending.values():
+                if not fut.done():
+                    fut.set_exception(exc)
+            self._pending.clear()
 
     async def call(self, method: str, params: Any = None) -> Any:
         if not self._ws:
@@ -40,16 +44,20 @@ class DaemonClient:
         msg_id = str(self._id)
         fut = asyncio.get_running_loop().create_future()
         self._pending[msg_id] = fut
-        await self._ws.send(json.dumps({"jsonrpc": "2.0", "id": self._id, "method": method, "params": params}))
+        try:
+            await self._ws.send(json.dumps({"jsonrpc": "2.0", "id": self._id, "method": method, "params": params}))
+        except Exception:
+            self._pending.pop(msg_id, None)
+            raise
         return await fut
 
-    async def emit(self, event):
-        if self._ws:
-            await self._ws.send(json.dumps({"jsonrpc": "2.0", "method": "event.emit", "params": {"event": dataclasses.asdict(event)}}))
+    async def emit(self, event: EventV2):
+        payload = dataclasses.asdict(event) if dataclasses.is_dataclass(event) else event
+        return await self.call("event.emit", {"event": payload})
 
-    async def emit_batch(self, events: list):
-        if self._ws:
-            await self._ws.send(json.dumps({"jsonrpc": "2.0", "method": "event.emit_batch", "params": {"events": [dataclasses.asdict(e) for e in events]}}))
+    async def emit_batch(self, events: list[EventV2]):
+        payload = [dataclasses.asdict(e) if dataclasses.is_dataclass(e) else e for e in events]
+        return await self.call("event.emit_batch", {"events": payload})
 
     async def disconnect(self):
         if self._reader_task:
@@ -58,3 +66,7 @@ class DaemonClient:
         if self._ws:
             await self._ws.close()
             self._ws = None
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.set_exception(RuntimeError("Disconnected"))
+        self._pending.clear()

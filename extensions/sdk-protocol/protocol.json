@@ -7,31 +7,49 @@
       "session_id": { "type": "string", "required": true },
       "project_id": { "type": "string", "required": true },
       "sequence": { "type": "integer", "required": true },
-      "source": { "type": "string", "enum": ["terminal","file","browser","proxy","network","extension","git","manual","sdk"] },
+      "source": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "kind": { "type": "string", "required": true },
+          "value": { "type": "string" }
+        }
+      },
       "kind": { "type": "string", "required": true },
-      "severity": { "type": "string", "enum": ["debug","info","warning","error","critical"], "required": true },
+      "severity": { "type": "string", "enum": ["info","warning","error","fatal"], "required": true },
       "utc_timestamp": { "type": "string", "format": "date-time", "required": true },
       "monotonic_ns": { "type": "integer", "required": true },
-      "duration_ns": { "type": "integer" },
+      "source_clock": {
+        "type": "object",
+        "properties": {
+          "clock_id": { "type": "string", "required": true },
+          "timestamp_ms": { "type": "integer", "required": true }
+        }
+      },
+      "duration_ns": { "type": "integer", "format": "int64" },
       "thread_id": { "type": "string" },
+      "task_id": { "type": "string" },
       "trace_id": { "type": "string" },
       "span_id": { "type": "string" },
       "parent_span_id": { "type": "string" },
       "span_kind": { "type": "string", "enum": ["internal","server","client","producer","consumer"] },
       "correlation_id": { "type": "string" },
       "parent_event_id": { "type": "string" },
-      "correlation_ids": { "type": "array", "items": { "type": "string" } },
-      "payload": { "type": "object", "required": true },
-      "classification": { "type": "string", "enum": ["public","sensitive","internal","private","critical"], "required": true },
-      "envelope_version": { "type": "integer" },
-      "schema_version": { "type": "integer" }
+      "correlation_ids": { "type": "array", "items": { "type": "string" }, "required": true },
+      "payload_version": { "type": "integer", "required": true },
+      "payload": { "type": "json", "required": true },
+      "classification": { "type": "string", "enum": ["unclassified","public","internal","sensitive","confidential"], "required": true },
+      "previous_hash": { "type": "string" },
+      "current_hash": { "type": "string" },
+      "envelope_version": { "type": "integer", "required": true },
+      "schema_version": { "type": "integer", "required": true }
     }
   },
   "methods": {
     "session.start": { "params": { "project_id": "string" }, "result": { "session_id": "string" } },
     "session.stop": { "params": { "session_id": "string" }, "result": {} },
     "event.emit": { "params": { "event": "EventV2" }, "result": {} },
-    "event.emit_batch": { "params": { "events": "EventV2[]" }, "result": { "count": "integer" } },
+    "event.emit_batch": { "params": { "events": "EventV2[]" }, "result": { "accepted": "integer", "rejected": "object[]" } },
     "daemon.status": { "params": {}, "result": { "version": "string", "status": "string" } }
   }
 }

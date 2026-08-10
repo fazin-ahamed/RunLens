@@ -1,11 +1,11 @@
-// Generated — do not edit. Regen via: cd extensions/sdk-protocol && python generate.py
+// Generated - do not edit. Regen via: cd extensions/sdk-protocol && python generate.py
 
 export interface EventV2 {
 {% for f in required %}
-  {{ f | snake_to_camel }}: {{ fields[f].type | ts_type }};
+  {{ f | snake_case }}: {{ fields[f] | ts_type }};
 {% endfor %}
 {% for f in optional %}
-  {{ f | snake_to_camel }}?: {{ fields[f].type | ts_type }};
+  {{ f | snake_case }}?: {{ fields[f] | ts_type }};
 {% endfor %}
 }
 
