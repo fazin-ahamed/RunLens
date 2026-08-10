@@ -42,6 +42,9 @@
 (defvar runlens--request-id 0
   "Monotonic JSON-RPC request ID.")
 
+(defvar runlens--pending (make-hash-table :test 'eql)
+  "Pending JSON-RPC callbacks keyed by request ID.")
+
 ;;; Daemon client
 
 (defun runlens--ws-url ()
@@ -96,24 +99,24 @@ If WebSocket is not connected, fall back to `runlens' CLI."
         (let ((sync-callback (lambda (result)
                                (setq result-var result)
                                (condition-notify condition))))
-          (puthash id sync-callback (make-hash-table :test 'eql))
+          (puthash id sync-callback runlens--pending)
           (websocket-send-text runlens--ws request)
           (condition-wait condition)
           result-var))
-    (runlens--cli-call method params)))
+  (runlens--cli-call method params)))
 
 (defun runlens--cli-call (method params)
   "Call the `runlens' CLI binary directly."
   (let* ((args (pcase method
-                 ("record.start" (list "record" "--start" "--json"))
-                 ("record.stop" (list "record" "--stop" "--json"))
+                  ("record.start" (list "record" "start" "--json"))
+                  ("record.stop" (list "record" "stop" "--json"))
                  ("session.list" (list "list" "--limit"
                                        (number-to-string (or (plist-get params :limit) 50))
                                        "--json"))
-                 ("session.get" (list "get" (plist-get params :id) "--json"))
-                 ("graph.critical" (list "graph" "critical"
-                                         (plist-get params :trace_id) "--json"))
-                 ("daemon.status" (list "daemon" "status"))
+                  ("session.get" (list "show" (plist-get params :id) "--json"))
+                  ("graph.critical" (list "graph" "critical"
+                                          (plist-get params :trace_id) "--json"))
+                  ("daemon.status" (list "daemon" "status" "--json"))
                  (_ (error "RunLens: unknown method %s" method))))
          (output (shell-command-to-string
                   (mapconcat #'shell-quote-argument (cons runlens-binary args) " "))))
@@ -126,10 +129,12 @@ If WebSocket is not connected, fall back to `runlens' CLI."
   (condition-case nil
       (let* ((msg (json-read-from-string payload))
              (msg-id (cdr (assq 'id msg)))
-             (sync-callback (and msg-id (gethash msg-id (make-hash-table :test 'eql)))))
-        (if sync-callback
-            (funcall sync-callback (cdr (assq 'result msg)))
-          (message "RunLens: received notification %s" (cdr (assq 'method msg)))))
+             (sync-callback (and msg-id (gethash msg-id runlens--pending))))
+         (if sync-callback
+             (progn
+               (remhash msg-id runlens--pending)
+               (funcall sync-callback (cdr (assq 'result msg))))
+           (message "RunLens: received notification %s" (cdr (assq 'method msg)))))
     (error (message "RunLens: failed to parse message: %s" payload))))
 
 ;;; Interactive commands
@@ -138,19 +143,23 @@ If WebSocket is not connected, fall back to `runlens' CLI."
   "List recorded sessions."
   (interactive)
   (let* ((result (runlens--rpc-call "session.list" '(:limit 50)))
-         (sessions (if (vectorp result) result [])))
+         (sessions (cond ((vectorp result) result)
+                        ((listp result) (vconcat result))
+                        (t []))))
     (if (= (length sessions) 0)
         (message "RunLens: no sessions")
       (with-current-buffer (get-buffer-create "*RunLens Sessions*")
         (setq tabulated-list-format [("ID" 10 t) ("Events" 8 t) ("Label" 30 t)])
         (setq tabulated-list-entries
               (mapcar (lambda (s)
-                        (let ((id (or (cdr (assq 'id s)) ""))
-                              (ev (or (cdr (assq 'event_count s)) 0))
-                              (label (or (cdr (assq 'label s)) "")))
+                         (let ((id (or (cdr (assq 'session_id s)) ""))
+                               (ev (or (cdr (assq 'source_event_count s)) 0))
+                               (label (mapconcat #'identity
+                                                  (or (cdr (assq 'labels s)) [])
+                                                  ", ")))
                           (list id (vector (substring id 0 (min 8 (length id)))
                                            (number-to-string ev) label))))
-                      (append sessions nil)))
+                      sessions))
         (tabulated-list-print)
         (display-buffer (current-buffer))))))
 
@@ -158,8 +167,8 @@ If WebSocket is not connected, fall back to `runlens' CLI."
   "Toggle recording."
   (interactive)
   (let ((result (if runlens--recording-p
-                    (runlens--rpc-call "record.stop" '(:jsonrpc "2.0"))
-                  (runlens--rpc-call "record.start" '(:jsonrpc "2.0")))))
+                   (runlens--rpc-call "record.stop" '())
+                 (runlens--rpc-call "record.start" '(:labels [])))))
     (setq runlens--recording-p (not runlens--recording-p))
     (message "RunLens: recording %s"
              (if runlens--recording-p "started" "stopped"))))

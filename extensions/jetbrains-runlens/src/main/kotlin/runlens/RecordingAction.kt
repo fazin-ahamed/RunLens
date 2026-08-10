@@ -26,7 +26,7 @@ class RecordingAction : AnAction() {
                 notify("Recording stopped")
             }
         } else {
-            service.call("record.start").thenAccept { result ->
+            service.call("record.start", mapOf("labels" to emptyList<String>())).thenAccept { result ->
                 recording = true
                 service.activeSessionId = result?.asJsonObject?.get("session_id")?.asString
                 e.presentation.text = "RunLens: Stop Recording"

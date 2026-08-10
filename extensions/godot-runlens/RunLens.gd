@@ -17,7 +17,7 @@ func init_workspace(dir: String) -> int:
     return OS.execute(RUNLENS_BIN, ["init"], [], true, false)
 
 func record(label: String, args: PackedStringArray) -> int:
-    var argv := ["record", "--label", label]
+    var argv := ["record", "--label", label, ProjectSettings.globalize_path("res://"), "--"]
     argv.append_array(args)
     return OS.execute(RUNLENS_BIN, argv, [], true, false)
 

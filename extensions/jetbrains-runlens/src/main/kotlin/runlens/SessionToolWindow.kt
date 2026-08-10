@@ -51,9 +51,9 @@ class SessionToolWindow(project: Project) : JPanel(BorderLayout()) {
         override fun getValueAt(row: Int, col: Int): Any? {
             val s = sessions[row].asJsonObject
             return when (col) {
-                0 -> s.get("id")?.asString?.take(8) ?: "?"
-                1 -> s.get("event_count")?.asInt ?: 0
-                2 -> s.get("label")?.asString ?: ""
+                0 -> s.get("session_id")?.asString?.take(8) ?: "?"
+                1 -> s.get("source_event_count")?.asLong ?: 0L
+                2 -> s.get("labels")?.asJsonArray?.joinToString(", ") { it.asString } ?: ""
                 else -> null
             }
         }

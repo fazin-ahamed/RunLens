@@ -21,13 +21,13 @@ public class GraphHandler extends AbstractHandler {
             if (arr.size() == 0) {
                 window.getShell().getDisplay().asyncExec(() ->
                     MessageDialog.openWarning(window.getShell(), "RunLens", "No sessions available"));
-                return null;
+                return java.util.concurrent.CompletableFuture.<com.google.gson.JsonElement>completedFuture(null);
             }
-            String sessionId = arr.get(0).getAsJsonObject().get("id").getAsString();
-            return daemon.call("graph.critical", java.util.Map.of("session_id", sessionId));
+            String sessionId = arr.get(0).getAsJsonObject().get("session_id").getAsString();
+            return daemon.call("graph.critical", java.util.Map.of("trace_id", sessionId));
         }).thenAccept(result -> {
             if (result == null) return;
-            int count = result.getAsJsonObject().getAsJsonArray("critical_path").size();
+            int count = result.getAsJsonArray().size();
             String msg = "Critical path: " + count + " nodes";
             window.getShell().getDisplay().asyncExec(() ->
                 MessageDialog.openInformation(window.getShell(), "RunLens", msg));

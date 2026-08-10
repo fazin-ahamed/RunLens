@@ -19,7 +19,8 @@ public class RecordHandler extends AbstractHandler {
         DaemonClient daemon = Activator.getDefault().getDaemon();
 
         String method = recording ? "record.stop" : "record.start";
-        daemon.call(method).thenAccept(result -> {
+        Object params = recording ? java.util.Map.of() : java.util.Map.of("labels", java.util.List.of());
+        daemon.call(method, params).thenAccept(result -> {
             recording = !recording;
             String msg = recording ? "Recording started" : "Recording stopped";
             window.getShell().getDisplay().asyncExec(() ->

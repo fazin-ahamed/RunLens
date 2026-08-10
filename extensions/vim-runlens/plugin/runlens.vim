@@ -26,15 +26,15 @@ function! s:list()
   endtry
   echom 'runlens: ' . len(sessions) . ' session(s)'
   for s in sessions
-    let id = strpart(get(s, 'id', '?'), 0, 8)
-    let ev = get(s, 'event_count', 0)
-    let dur = get(s, 'duration_ms', 0)
-    echom '  ' . id . '  ' . ev . ' events  ' . dur . 'ms'
+    let id = strpart(get(s, 'session_id', '?'), 0, 8)
+    let ev = get(s, 'source_event_count', 0)
+    let labels = join(get(s, 'labels', []), ', ')
+    echom '  ' . id . '  ' . ev . ' events  ' . labels
   endfor
 endfunction
 
 function! s:record()
-  let out = system('runlens record --label vim-' . localtime() . ' 2>&1')
+  let out = system('runlens record start --label vim-' . localtime() . ' --json 2>&1')
   if v:shell_error
     echohl ErrorMsg | echom 'runlens: ' . out | echohl None
   else
@@ -43,7 +43,7 @@ function! s:record()
 endfunction
 
 function! s:status()
-  let out = system('runlens daemon status 2>/dev/null')
+  let out = system('runlens daemon status --json 2>/dev/null')
   if v:shell_error
     echom 'runlens: daemon not running'
   else

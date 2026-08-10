@@ -13,10 +13,9 @@ class GraphAction : AnAction() {
             showError(project, "No active session. Start a recording first.")
             return
         }
-        service.call("graph.critical", mapOf("session_id" to sessionId))
+        service.call("graph.critical", mapOf("trace_id" to sessionId))
             .thenAccept { result ->
-                val summary = result?.asJsonObject
-                val path = summary?.get("critical_path")?.asJsonArray
+                val path = result?.takeIf { it.isJsonArray }?.asJsonArray
                 val count = path?.size() ?: 0
                 showInfo(project, "Critical path: $count nodes")
             }

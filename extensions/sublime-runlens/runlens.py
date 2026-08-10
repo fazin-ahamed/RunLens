@@ -121,16 +121,16 @@ class RunLensListCommand(sublime_plugin.WindowCommand):
         if error or not result:
             sublime.message_dialog("RunLens: no sessions or daemon not running")
             return
-        sessions = result if isinstance(result, list) else result.get("sessions", [])
+        sessions = result if isinstance(result, list) else []
         if not sessions:
             sublime.message_dialog("RunLens: no sessions")
             return
         lines = []
         for s in sessions:
-            sid = (s.get("id", "?") or "?")[:8]
-            ev = s.get("event_count", 0)
-            dur = s.get("duration_ms", 0)
-            lines.append(f"{sid}  {ev} events  {dur}ms")
+            sid = (s.get("session_id", "?") or "?")[:8]
+            ev = s.get("source_event_count", 0)
+            labels = ", ".join(s.get("labels", []) or [])
+            lines.append(f"{sid}  {ev} events  {labels}")
         self.window.show_quick_panel(lines, lambda i: None)
 
 
@@ -141,7 +141,7 @@ class RunLensRecordCommand(sublime_plugin.WindowCommand):
             client.start()
             time.sleep(0.1)
             if client.connected:
-                client.call("record.start", {}, lambda r, e: self._done(r, e))
+                client.call("record.start", {"labels": []}, lambda r, e: self._done(r, e))
                 return
             client.stop()
         result = cli_call("record", "start", "--json")
@@ -178,20 +178,20 @@ class RunLensGraphCommand(sublime_plugin.WindowCommand):
         if error or not sessions:
             sublime.message_dialog("RunLens: no sessions for critical path")
             return
-        session_list = sessions if isinstance(sessions, list) else sessions.get("sessions", [])
+        session_list = sessions if isinstance(sessions, list) else []
         if not session_list:
             sublime.message_dialog("RunLens: no sessions for critical path")
             return
-        sid = session_list[0].get("id", "")
+        sid = session_list[0].get("session_id", "")
         result = cli_call("graph", "critical", sid, "--json")
-        path = result.get("critical_path", []) if result else []
+        path = result if isinstance(result, list) else []
         count = len(path)
         sublime.message_dialog(f"RunLens critical path: {count} nodes")
 
 
 class RunLensStatusCommand(sublime_plugin.WindowCommand):
     def run(self):
-        result = cli_call("daemon", "status")
+        result = cli_call("daemon", "status", "--json")
         if result:
             sublime.message_dialog("RunLens: daemon running")
         else:

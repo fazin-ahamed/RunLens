@@ -42,9 +42,9 @@ public class SessionView extends ViewPart {
             public String getColumnText(Object element, int col) {
                 JsonObject s = ((JsonElement) element).getAsJsonObject();
                 return switch (col) {
-                    case 0 -> s.get("id") != null ? s.get("id").getAsString().substring(0, Math.min(8, s.get("id").getAsString().length())) : "?";
-                    case 1 -> s.get("event_count") != null ? String.valueOf(s.get("event_count").getAsInt()) : "0";
-                    case 2 -> s.get("label") != null ? s.get("label").getAsString() : "";
+                    case 0 -> s.get("session_id") != null ? s.get("session_id").getAsString().substring(0, Math.min(8, s.get("session_id").getAsString().length())) : "?";
+                    case 1 -> s.get("source_event_count") != null ? String.valueOf(s.get("source_event_count").getAsLong()) : "0";
+                    case 2 -> s.get("labels") != null ? s.get("labels").toString() : "";
                     default -> "";
                 };
             }
