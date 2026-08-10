@@ -23,9 +23,7 @@ runlens-integrity = { path = "../runlens-integrity" }
 runlens-recorder = { path = "../runlens-recorder" }
 runlens-bundle = { path = "../runlens-bundle" }
 runlens-graph = { path = "../runlens-graph" }
-runlens-regression = { path = "../runlens-regression" }
 runlens-bisect = { path = "../runlens-bisect" }
-runlens-workspace = { path = "../runlens-workspace" }
 runlens-proxy = { path = "../runlens-proxy" }
 runlens-db = { path = "../runlens-db" }
 runlens-doctor = { path = "../runlens-doctor" }
@@ -33,7 +31,7 @@ runlens-query = { path = "../runlens-query" }
 runlens-provenance = { path = "../runlens-provenance" }
 runlens-ci = { path = "../runlens-ci" }
 runlens-minimize = { path = "../runlens-minimize" }
-runlens-diagnosis = { path = "../runlens-diagnosis" }
+runlens-mcp = { path = "../runlens-mcp" }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

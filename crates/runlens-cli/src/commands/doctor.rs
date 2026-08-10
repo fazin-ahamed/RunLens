@@ -11,7 +11,11 @@ pub struct DoctorArgs {
 }
 
 pub async fn run(_workspace: &WorkspacePaths, args: &DoctorArgs) -> Result<()> {
-    let doctor = runlens_doctor::Doctor::new();
+    let mut doctor = runlens_doctor::Doctor::new();
+    doctor.register(Box::new(runlens_doctor::DaemonCheck));
+    doctor.register(Box::new(runlens_doctor::DatabaseCheck));
+    doctor.register(Box::new(runlens_doctor::DiskSpaceCheck));
+    doctor.register(Box::new(runlens_doctor::FilePermissionsCheck));
     let report = doctor.run_all();
     if args.json {
         println!("{}", runlens_doctor::format_json(&report));

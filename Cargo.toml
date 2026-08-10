@@ -40,9 +40,7 @@ runlens-bundle = { path = "crates/runlens-bundle" }
 runlens-privacy = { path = "crates/runlens-privacy" }
 runlens-analysis = { path = "crates/runlens-analysis" }
 runlens-mcp = { path = "crates/runlens-mcp" }
-runlens-regression = { path = "crates/runlens-regression" }
 runlens-bisect = { path = "crates/runlens-bisect" }
-runlens-workspace = { path = "crates/runlens-workspace" }
 runlens-proxy = { path = "crates/runlens-proxy" }
 runlens-db = { path = "crates/runlens-db" }
 runlens-doctor = { path = "crates/runlens-doctor" }
@@ -50,7 +48,6 @@ runlens-query = { path = "crates/runlens-query" }
 runlens-provenance = { path = "crates/runlens-provenance" }
 runlens-ci = { path = "crates/runlens-ci" }
 runlens-minimize = { path = "crates/runlens-minimize" }
-runlens-diagnosis = { path = "crates/runlens-diagnosis" }
 
 # Hash + ident
 blake3 = "1.5"
