@@ -1,31 +1,40 @@
 # RunLens for VS Code
 
-This directory contains a VS Code extension scaffold. It is not a finished extension and it does not ship a VSIX yet.
+RunLens records a command's behavior locally and seals it into a hash chain.
+In VS Code you can use it through the extension or straight through the MCP
+server.
 
-The current stub registers these command names:
+## MCP server
 
-- `runlens.init`
-- `runlens.record`
-- `runlens.list`
-- `runlens.showActive`
-- `runlens.verify`
-- `runlens.compare`
-
-Each command currently shows a `not implemented in stub` message. The directory has the generated JavaScript map, the package lock and the test folder, but it does not have a package manifest or a packaged extension.
-
-For a working editor setup, use the [VS Codium guide](../vscodium-runlens/README.md) when its packaging script fits your setup, or connect an editor to the local MCP server directly:
+Register `runlens` as an MCP server so Copilot and friends can read recordings:
 
 ```json
 {
-  "context_servers": {
+  "mcpServers": {
     "runlens": {
       "command": "runlens",
       "args": ["mcp"],
-      "transport": "stdio",
-      "env": {}
+      "transport": "stdio"
     }
   }
 }
 ```
 
-The MCP server reads the SQLite store under `.runlens/` on the local machine. Recordings are not sent to a network service.
+Put it in `.vscode/mcp.json` (or your user MCP config) and reload the server.
+
+## VS Code extension
+
+Install the bundled vsix:
+
+```
+code --install-extension runlens-0.1.0.vsix
+```
+
+The extension adds a RunLens sidebar, a status bar entry, and command palette
+items. It is early: the surface is a scaffold, and the MCP server is the more
+complete path today.
+
+## Daemon
+
+`runlens daemon` runs the live recorder on `ws://localhost:9876`. Stop it
+with Ctrl+C.
