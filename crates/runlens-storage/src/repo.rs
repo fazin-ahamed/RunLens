@@ -274,9 +274,10 @@ impl Repository {
                 "session event count does not match events".into(),
             ));
         }
-        if events.iter().any(|event| {
-            event.project_id.to_string() != project.project_id || event.session_id.to_string() != session.session_id
-        }) {
+        if events
+            .iter()
+            .any(|event| event.project_id != project.project_id || event.session_id != session.session_id)
+        {
             return Err(StorageError::BadData(
                 "event relationship does not match session".into(),
             ));
@@ -304,11 +305,10 @@ impl Repository {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if existing_session.is_some() {
+        if let Some((state, imported)) = existing_session {
             if !overwrite {
                 return Err(StorageError::SessionExists(session.session_id.clone()));
             }
-            let (state, imported) = existing_session.unwrap();
             if !imported || state != SessionState::ImportedReadOnly.to_string() {
                 return Err(StorageError::SessionExists(session.session_id.clone()));
             }

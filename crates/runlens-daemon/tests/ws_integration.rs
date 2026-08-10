@@ -153,7 +153,7 @@ async fn ws_accepts_sdk_nested_event_params() {
         "params": {"event": event},
     });
     write
-        .send(Message::Text(serde_json::to_string(&notification).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&notification).unwrap()))
         .await
         .unwrap();
 
@@ -179,7 +179,7 @@ async fn ws_replies_to_json_rpc_requests() {
         "params": {},
     });
     write
-        .send(Message::Text(serde_json::to_string(&request).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&request).unwrap()))
         .await
         .unwrap();
 
@@ -214,7 +214,7 @@ async fn ws_ingest_redacts_and_seals_before_persisting() {
         "params": event,
     });
     write
-        .send(Message::Text(serde_json::to_string(&notification).unwrap().into()))
+        .send(Message::Text(serde_json::to_string(&notification).unwrap()))
         .await
         .unwrap();
 

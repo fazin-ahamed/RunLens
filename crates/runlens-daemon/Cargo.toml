@@ -20,9 +20,6 @@ workspace = true
 runlens-core = { path = "../runlens-core" }
 runlens-recorder = { path = "../runlens-recorder" }
 runlens-storage = { path = "../runlens-storage" }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 axum = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }
@@ -37,6 +34,9 @@ futures-util = "0.3.32"
 tokio-tungstenite = "0.24"
 runlens-graph = { path = "../runlens-graph" }
 runlens-query = { path = "../runlens-query" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

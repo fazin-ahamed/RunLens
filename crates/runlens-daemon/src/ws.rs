@@ -71,7 +71,7 @@ async fn handle_connection(
                         match handle_message(&text, &state).await {
                             Ok(Some(response)) => {
                                 let text = serde_json::to_string(&response)?;
-                                if ws_sender.send(Message::Text(text.into())).await.is_err() {
+                                if ws_sender.send(Message::Text(text)).await.is_err() {
                                     break;
                                 }
                             }
