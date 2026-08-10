@@ -1,17 +1,17 @@
-# runlens
+# RunLens
 
-runlens is a local-first flight recorder for your dev machine. when you run a command it watches what happens. terminal output, file changes, git state, env, all of it. then it seals the whole thing into a blake3 hash chain you can go back to later when something breaks.
+RunLens is a local-first flight recorder for your dev machine. when you run a command it watches what happens. terminal output, file changes, git state, env, all of it. then it seals the whole thing into a blake3 hash chain you can go back to later when something breaks.
 
 no internet is used and no telemetry is sent. everything stays local in a sqlite database under `.runlens/`.
 
 ## features
 
-- blake3 chain. events get hashed in order. `verify` catches tampering.
-- private by default. secrets in terminal output are redacted before they hit storage.
-- portable bundles. export a session to a `.runlens` file, share it, verify on import.
-- session comparison. see where two runs went different. it shows you the divergence, not a root cause.
-- query and analysis. filter and graph what happened instead of paging through raw events.
-- mcp integration. claude code, cursor, continue.dev and zed can read a recording without rerunning anything.
+- blake3 chain - events get hashed in order. `verify` catches tampering.
+- private by default - secrets in terminal output are redacted before they hit storage.
+- portable bundles - export a session to a `.runlens` file, share it, verify on import.
+- session comparison - see where two runs went different also it shows you the divergence, not a root cause of the issue you are facing.
+- query and analysis - filter and graph what happened in the runs instead of paging through raw events.
+- mcp integration - claude code, cursor, continue.dev, zed and other editors that support mcp can read a recording without rerunning anything.
 
 ## feature status
 
@@ -33,9 +33,9 @@ honest status of the bigger surfaces. v0.1.0, so expect rough edges.
 
 ## how it works
 
-`runlens record` wraps a command in a pseudo terminal. while it runs, collectors pick up output, file writes, git snapshots and env fingerprints. dispatchers route each event through the redaction pipeline and then into the hash chain. the whole stream ends up in one sqlite database under `.runlens/`.
+`runlens record` wraps a command in a pseudo terminal. while it runs, collectors pick up output, file writes, git snapshots and env fingerprints. dispatchers route each event through the redaction pipeline and then into the hash chain then the whole stream ends up in one sqlite database under `.runlens/`.
 
-## install
+## install (pretty simple)
 
 prebuilt `runlens` and `runlens-daemon` binaries for windows, linux and macos are attached to each [github release](https://github.com/fazin-ahamed/runlens/releases). download the tarball for your platform, unpack it, and put both binaries on your `PATH`.
 
@@ -86,7 +86,11 @@ runlens ships as a zed extension. it wires up an mcp context server so the assis
 
 record from inside zed, then ask the assistant about what ran.
 
-https://raw.githubusercontent.com/fazin-ahamed/runlens/main/docs/assets/zed-demo.mp4
+
+
+https://github.com/user-attachments/assets/f778bd9b-21d5-4bf1-9faa-d52d4af2abf8
+
+
 
 install it as a dev extension:
 
@@ -138,6 +142,7 @@ if you would rather wire it by hand, add this to your editor settings:
 | [xcode](extensions/xcode-runlens/README.md) | xcode integration |
 
 the `extensions/` folder holds the scaffolds. most are one file each, a starting point more than a finished plugin.
+another thing to note is that the extensions are going to be kept as stubs temporarily because the main functionality is achievable with the cli and mcp; implying that i have worked on them as a scaffold but also that it is temporarily kept as a stub.
 
 ## docs
 
