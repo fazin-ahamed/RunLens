@@ -15,17 +15,19 @@ namespace RunLens
             _client = client;
         }
 
-        public async Task<string[]> ListSessionsAsync(int limit = 20)
+        public async Task<RunLensSessionInfo[]> ListSessionsAsync(int limit = 20)
         {
-            var result = await _client.CallAsync<ListSessionsResult>("session.list",
-                new { limit });
-            return result?.sessions ?? Array.Empty<string>();
+            var result = await _client.CallAsync<RunLensSessionInfo[]>("session.list",
+                new SessionListParams { limit = limit });
+            return result ?? Array.Empty<RunLensSessionInfo>();
         }
 
         public async Task<string> StartRecordingAsync(string label = null)
         {
             var result = await _client.CallAsync<StartResult>("record.start",
-                new { label });
+                new RecordStartParams {
+                    labels = string.IsNullOrEmpty(label) ? Array.Empty<string>() : new[] { label }
+                });
             ActiveSessionId = result.session_id;
             return ActiveSessionId;
         }
@@ -37,22 +39,39 @@ namespace RunLens
             ActiveSessionId = null;
         }
 
-        public async Task<string> VerifySessionAsync(string sessionId)
-        {
-            return await _client.CallAsync<string>("session.verify",
-                new { session_id = sessionId });
-        }
-    }
-
-    [Serializable]
-    internal class ListSessionsResult
-    {
-        public string[] sessions;
     }
 
     [Serializable]
     internal class StartResult
     {
         public string session_id;
+    }
+
+    [Serializable]
+    internal class SessionListParams
+    {
+        public int limit;
+    }
+
+    [Serializable]
+    internal class RecordStartParams
+    {
+        public string[] labels;
+    }
+
+    [Serializable]
+    public class RunLensSessionInfo
+    {
+        public string session_id;
+        public string project_id;
+        public string state;
+        public string started_at;
+        public string stopped_at;
+        public string command;
+        public string[] args;
+        public string[] labels;
+        public long source_event_count;
+        public bool imported;
+        public string bundle_origin;
     }
 }

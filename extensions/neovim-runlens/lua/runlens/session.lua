@@ -22,7 +22,7 @@ function Session.start(daemon, callback)
       callback(err)
       return
     end
-    vim.notify('[runlens] session started: ' .. (result.id or ''):sub(1, 8))
+    vim.notify('[runlens] session started: ' .. (result.session_id or ''):sub(1, 8))
     callback(nil, result)
   end)
 end

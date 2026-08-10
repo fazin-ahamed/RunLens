@@ -12,12 +12,12 @@ LABEL="xcode:${BEHAVIOR}:$(date +%s)"
 
 case "$BEHAVIOR" in
     startsBuild|startsRunning)
-        "$RUNLENS" record --label "$LABEL" --start
+        "$RUNLENS" record start --label "$LABEL" --json
         ;;
     stopsBuild|stopsRunning)
-        "$RUNLENS" record --stop
+        "$RUNLENS" record stop --json
         ;;
     *)
-        "$RUNLENS" record --label "$LABEL"
+        "$RUNLENS" record start --label "$LABEL" --json
         ;;
 esac

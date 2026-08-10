@@ -21,7 +21,35 @@ end
 function Daemon:_ws_key()
   local b = {}
   for i = 1, 16 do b[i] = math.random(0, 255) end
-  return vim.base64.encode(string.char(table.unpack(b)))
+  return vim.base64.encode(string.char(unpack(b)))
+end
+
+function Daemon:_text_frame(payload)
+  local mask = {}
+  for i = 1, 4 do mask[i] = math.random(0, 255) end
+
+  local encoded = {}
+  for i = 1, #payload do
+    encoded[i] = string.char(bit.bxor(string.byte(payload, i), mask[(i - 1) % 4 + 1]))
+  end
+
+  local length = #payload
+  local header
+  if length < 126 then
+    header = string.char(0x81, 0x80 + length)
+  elseif length < 65536 then
+    header = string.char(0x81, 0xFE, math.floor(length / 256), length % 256)
+  else
+    local length_bytes = {}
+    local value = length
+    for i = 8, 1, -1 do
+      length_bytes[i] = string.char(value % 256)
+      value = math.floor(value / 256)
+    end
+    header = string.char(0x81, 0xFF) .. table.concat(length_bytes)
+  end
+
+  return header .. string.char(unpack(mask)) .. table.concat(encoded)
 end
 
 function Daemon:connect(callback)
@@ -43,6 +71,7 @@ function Daemon:connect(callback)
 end
 
 function Daemon:_on_data(data)
+  if type(data) == 'table' then data = table.concat(data) end
   self.buf = self.buf .. (data or '')
   if self.state == 'connecting' then
     local pos = self.buf:find('\r\n\r\n')
@@ -93,14 +122,14 @@ function Daemon:_process_frames()
       for i = 1, len do
         decoded[i] = string.char(bit.bxor(string.byte(self.buf, off + i), mask[(i - 1) % 4 + 1]))
       end
-      self.buf = self.buf:sub(off + len)
+      self.buf = self.buf:sub(off + len + 1)
       if opcode == 1 then
         self:_on_message(table.concat(decoded))
       end
     else
       if #self.buf < off + len then break end
-      local payload = self.buf:sub(off, off + len - 1)
-      self.buf = self.buf:sub(off + len)
+      local payload = self.buf:sub(off + 1, off + len)
+      self.buf = self.buf:sub(off + len + 1)
       if opcode == 1 then
         self:_on_message(payload)
       end
@@ -137,7 +166,7 @@ function Daemon:call(method, params, callback)
     method = method,
     params = params or {},
   })
-  vim.fn.chansend(self.ch, { req .. '\r\n' })
+  vim.fn.chansend(self.ch, self:_text_frame(req))
 end
 
 function Daemon:subscribe(method, handler)

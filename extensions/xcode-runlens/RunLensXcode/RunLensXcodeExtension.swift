@@ -21,7 +21,7 @@ class RecordSessionCommand: NSObject, XCSourceEditorCommand {
                     showAlert(title: "RunLens", message: "Recording stopped")
                 } else {
                     let result = try await client.call(method: "record.start",
-                        params: ["label": "xcode:\(invocation.buffer.displayName ?? "unknown")"])
+                        params: ["labels": ["xcode:\(invocation.buffer.displayName ?? "unknown")"]])
                     isRecording = true
                     if let dict = result as? [String: Any],
                        let id = dict["session_id"] as? String {
@@ -40,7 +40,9 @@ class RecordSessionCommand: NSObject, XCSourceEditorCommand {
     private func fallbackToCLI(command: String) {
         let task = Process()
         task.launchPath = "/usr/bin/env"
-        task.arguments = ["runlens", "record", "--label", "xcode-cli"]
+        task.arguments = command == "stop"
+            ? ["runlens", "record", "stop", "--json"]
+            : ["runlens", "record", "start", "--label", "xcode-cli", "--json"]
         try? task.run()
         task.waitUntilExit()
         showAlert(title: "RunLens (CLI)", message: "Recording \(command) via CLI")
@@ -65,10 +67,9 @@ class ListSessionsCommand: NSObject, XCSourceEditorCommand {
                     params: ["limit": 10])
                 client.disconnect()
 
-                if let dict = result as? [String: Any],
-                   let sessions = dict["sessions"] as? [[String: Any]] {
+                if let sessions = result as? [[String: Any]] {
                     let summary = sessions.map { s in
-                        "\(String(describing: s["id"]).prefix(8)) - \(s["event_count"] ?? 0) events"
+                        "\((s["session_id"] as? String ?? "?").prefix(8)) - \(s["source_event_count"] ?? 0) events"
                     }.joined(separator: "\n")
                     showAlert(title: "RunLens Sessions",
                               message: sessions.isEmpty ? "No sessions" : summary)

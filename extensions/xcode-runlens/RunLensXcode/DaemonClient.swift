@@ -40,7 +40,11 @@ class DaemonClient {
         if let params = params { request["params"] = params }
 
         let data = try JSONSerialization.data(withJSONObject: request)
-        let message = URLSessionWebSocketTask.Message.data(data)
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: "runlens", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "invalid JSON request"])
+        }
+        let message = URLSessionWebSocketTask.Message.string(text)
 
         return try await withCheckedThrowingContinuation { continuation in
             queue.sync { pending[id] = { result in continuation.resume(with: result) } }
@@ -67,8 +71,8 @@ class DaemonClient {
     }
 
     private func handle(_ message: URLSessionWebSocketTask.Message) {
-        guard case .data(let data) = message,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        guard case .string(let text) = message,
+              let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
         if let id = json["id"] as? Int {
             queue.sync {
                 if let handler = pending.removeValue(forKey: id) {

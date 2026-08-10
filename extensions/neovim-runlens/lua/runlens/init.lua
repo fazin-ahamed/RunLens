@@ -54,7 +54,7 @@ function commands()
       local items = {}
       for _, s in ipairs(sessions) do
         table.insert(items, {
-          label = s.id:sub(1, 8) .. '  ' .. (s.event_count or 0) .. ' events  ' .. (s.duration_ms or 0) .. 'ms',
+          label = s.session_id:sub(1, 8) .. '  ' .. (s.source_event_count or 0) .. ' events',
           session = s,
         })
       end
@@ -63,7 +63,7 @@ function commands()
         format_item = function(item) return item.label end,
       }, function(choice)
         if choice then
-          pcall(vim.ui.open, 'runlens://session/' .. choice.session.id)
+          pcall(vim.ui.open, 'runlens://session/' .. choice.session.session_id)
         end
       end)
     end)
@@ -85,7 +85,7 @@ function commands()
       local items = {}
       for _, s in ipairs(sessions) do
         table.insert(items, {
-          label = s.id:sub(1, 8) .. '  ' .. (s.event_count or 0) .. ' events',
+          label = s.session_id:sub(1, 8) .. '  ' .. (s.source_event_count or 0) .. ' events',
           session = s,
         })
       end
@@ -93,7 +93,7 @@ function commands()
         prompt = 'Select session for critical path:',
         format_item = function(item) return item.label end,
       }, function(choice)
-        if choice then Graph.show_critical(daemon, choice.session.id) end
+        if choice then Graph.show_critical(daemon, choice.session.session_id) end
       end)
     end)
   end, {})

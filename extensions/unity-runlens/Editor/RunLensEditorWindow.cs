@@ -6,9 +6,9 @@ namespace RunLens.Editor
 {
     public class RunLensEditorWindow : EditorWindow
     {
-        private Runtime.RunLensClient _client;
-        private Runtime.RunLensSession _session;
-        private string[] _sessions = System.Array.Empty<string>();
+        private global::RunLens.RunLensClient _client;
+        private global::RunLens.RunLensSession _session;
+        private global::RunLens.RunLensSessionInfo[] _sessions = System.Array.Empty<global::RunLens.RunLensSessionInfo>();
         private Vector2 _scroll;
         private bool _connecting;
 
@@ -22,8 +22,8 @@ namespace RunLens.Editor
 
         void OnEnable()
         {
-            _client = new Runtime.RunLensClient();
-            _session = new Runtime.RunLensSession(_client);
+            _client = new global::RunLens.RunLensClient();
+            _session = new global::RunLens.RunLensSession(_client);
             _ = TryConnectAsync();
         }
 
@@ -94,9 +94,9 @@ namespace RunLens.Editor
             foreach (var s in _sessions)
             {
                 EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField(s.Length > 8 ? s[..8] : s);
-                if (GUILayout.Button("Verify", GUILayout.Width(60)))
-                    _ = VerifySessionAsync(s);
+                var id = s.session_id ?? "?";
+                EditorGUILayout.LabelField(id.Length > 8 ? id[..8] : id);
+                EditorGUILayout.LabelField($"{s.source_event_count} events");
                 EditorGUILayout.EndHorizontal();
             }
             EditorGUILayout.EndScrollView();
@@ -112,13 +112,6 @@ namespace RunLens.Editor
         {
             await _session.StopRecordingAsync();
             await RefreshSessionsAsync();
-        }
-
-        async Task VerifySessionAsync(string id)
-        {
-            var result = await _session.VerifySessionAsync(id);
-            EditorUtility.DisplayDialog("Verification Result",
-                string.IsNullOrEmpty(result) ? "Session verified OK" : result, "OK");
         }
 
         void OnDisable()
