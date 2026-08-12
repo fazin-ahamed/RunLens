@@ -4,6 +4,33 @@ RunLens is a local-first flight recorder for your dev machine. when you run a co
 
 no internet is used and no telemetry is sent. everything stays local in a sqlite database under `.runlens/`.
 
+## motivation
+
+started this project because of issues that come up whenever i run tests or do production pilot runs. the errors pile up and then copying the logs and then comparing later to find what you did different is quite a task, so i just made a way to extract all the useful information like the files changed from a certain run then the errors, git snapshots and obviously the output; after this process it stores them in a sqlite database and these stored data are hashed and offline so that means you can compare even without internet, such that u get an idea of what might have caused it.
+
+## tech stack
+
+### core (rust)
+
+- cargo workspace
+- async and networking: tokio, axum, tower and tokio-tungstenite
+- storage: sqlite under .runlens/
+- mcp server (runlens-mcp): stdio, read-only
+
+### sdks
+
+- typscript/node sdk
+- python and go sdk
+
+### editor integrations
+
+- zed (real rust -> wasm extension)
+- vscode, neovim and etc. (scaffold)
+
+### third-party
+
+no third-party used, all offline. no telemetry.
+
 ## features
 
 - blake3 chain - events get hashed in order. `verify` catches tampering.
@@ -19,7 +46,7 @@ honest status of the bigger surfaces. v0.1.0, so expect rough edges.
 
 | area | status |
 |------|--------|
-| recording (pty, file watch, git, env, profiler) | working, tested per-crate |
+| recording (pty (pty means pseudotty or pseudoterminal; just means a virtualized terminal), file watch, git, env, profiler) | working, tested per-crate |
 | redaction + findings | working; regex best-effort (see [docs/PRIVACY](docs/PRIVACY.md)) |
 | hash chain seal + verify | working |
 | export / import bundles | working, gzip only |
@@ -32,6 +59,8 @@ honest status of the bigger surfaces. v0.1.0, so expect rough edges.
 | dap, matrix, hypothesis, replay, diagnose, regression, checkpoint | reserved cli surface, exits non-zero (see [docs/LIMITATIONS](docs/LIMITATIONS.md)) |
 
 ## how it works
+
+<img width="1919" height="1028" alt="image" src="https://github.com/user-attachments/assets/d254c84d-6862-4885-99f2-ee62c78aa36b" />
 
 `runlens record` wraps a command in a pseudo terminal. while it runs, collectors pick up output, file writes, git snapshots and env fingerprints. dispatchers route each event through the redaction pipeline and then into the hash chain then the whole stream ends up in one sqlite database under `.runlens/`.
 
